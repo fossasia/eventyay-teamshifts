@@ -26,69 +26,73 @@
         <i class='fa fa-plus'></i> {% trans "New email" %}
       </a>
     </div>
-
-    <table class='table'>
-      <thead>
-        <tr>
-          <th aria-sort="{% if current_ordering == 'subject' %}ascending{% elif current_ordering == '-subject' %}descending{% else %}none{% endif %}">
-            {% trans "Subject" as subject_label %}
-            {% include "teamshifts/_sort_header.html" with label=subject_label field="subject" current_ordering=current_ordering %}
-          </th>
-          <th>{% trans "To" %}</th>
-          <th>{% trans "Type" %}</th>
-          <th aria-sort="{% if current_ordering == 'sent_at' %}ascending{% elif current_ordering == '-sent_at' %}descending{% else %}none{% endif %}">
-            {% trans "Sent at" as sent_label %}
-            {% include "teamshifts/_sort_header.html" with label=sent_label field="sent_at" current_ordering=current_ordering %}
-          </th>
-          <th>{% trans "Actions" %}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for mail in mails %}
+    <div class="table-responsive teamshifts-sent-table"
+         tabindex="0"
+         role="region"
+         aria-label="{% trans 'Sent emails table' %}">
+      <table class='table'>
+        <thead>
           <tr>
-            <td>
-              <a href='{% url "plugins:teamshifts:email_edit" organizer=request.organizer.slug event=request.event.slug pk=mail.queue_id %}'>
-                {% if mail.display_subject %}{{ mail.display_subject }}{% else %}<span class='text-muted'>{% trans "(No subject)" %}</span>{% endif %}
-              </a>
-            </td>
-            <td>
-              {{ mail.user.fullname|default:"-" }}
-              {% if can_view_email %}
-                <br><small class='text-muted'>{{ mail.email }}</small>
-              {% endif %}
-            </td>
-            <td>
-              <span class='label label-default'>{{ mail.queue.mail_type_label }}</span>
-              {% if mail.queue.individual_recipients %}<span class='label label-info'>{% trans "Specific people" %}</span>{% elif mail.queue.recipient_group %}<span class='label label-info'>{{ mail.queue.get_recipient_group_display }}</span>{% endif %}
-            </td>
-            <td>
-              {% timezone request.event.timezone %}
-                {{ mail.sent_at|date:"SHORT_DATETIME_FORMAT" }} {{ request.event.timezone }}
-              {% endtimezone %}
-            </td>
-            <td>
-              {% if not mail.queue.mail_type %}
-                <a class='btn btn-sm btn-default'
-                   href='{% url "plugins:teamshifts:email_compose" organizer=request.organizer.slug event=request.event.slug %}?copy={{ mail.queue_id }}'
-                   title='{% trans "Copy" %}'>
-                  <i class='fa fa-copy'></i> {% trans "Copy" %}
+            <th aria-sort="{% if current_ordering == 'subject' %}ascending{% elif current_ordering == '-subject' %}descending{% else %}none{% endif %}">
+              {% trans "Subject" as subject_label %}
+              {% include "teamshifts/_sort_header.html" with label=subject_label field="subject" current_ordering=current_ordering %}
+            </th>
+            <th>{% trans "To" %}</th>
+            <th>{% trans "Type" %}</th>
+            <th aria-sort="{% if current_ordering == 'sent_at' %}ascending{% elif current_ordering == '-sent_at' %}descending{% else %}none{% endif %}">
+              {% trans "Sent at" as sent_label %}
+              {% include "teamshifts/_sort_header.html" with label=sent_label field="sent_at" current_ordering=current_ordering %}
+            </th>
+            <th>{% trans "Actions" %}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for mail in mails %}
+            <tr>
+              <td>
+                <a href='{% url "plugins:teamshifts:email_edit" organizer=request.organizer.slug event=request.event.slug pk=mail.queue_id %}'>
+                  {% if mail.display_subject %}{{ mail.display_subject }}{% else %}<span class='text-muted'>{% trans "(No subject)" %}</span>{% endif %}
                 </a>
-              {% endif %}
-            </td>
-          </tr>
-        {% empty %}
-          <tr>
-            <td colspan='5' class='text-muted'>
-              {% if filter_form.filtered %}
-                {% trans "No sent emails match your filters." %}
-              {% else %}
-                {% trans "No sent emails yet." %}
-              {% endif %}
-            </td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+              </td>
+              <td>
+                {{ mail.user.fullname|default:"-" }}
+                {% if can_view_email %}
+                  <br><small class='text-muted'>{{ mail.email }}</small>
+                {% endif %}
+              </td>
+              <td>
+                <span class='label label-default'>{{ mail.queue.mail_type_label }}</span>
+                {% if mail.queue.individual_recipients %}<span class='label label-info'>{% trans "Specific people" %}</span>{% elif mail.queue.recipient_group %}<span class='label label-info'>{{ mail.queue.get_recipient_group_display }}</span>{% endif %}
+              </td>
+              <td>
+                {% timezone request.event.timezone %}
+                  {{ mail.sent_at|date:"SHORT_DATETIME_FORMAT" }} {{ request.event.timezone }}
+                {% endtimezone %}
+              </td>
+              <td>
+                {% if not mail.queue.mail_type %}
+                  <a class='btn btn-sm btn-default'
+                     href='{% url "plugins:teamshifts:email_compose" organizer=request.organizer.slug event=request.event.slug %}?copy={{ mail.queue_id }}'
+                     title='{% trans "Copy" %}'>
+                    <i class='fa fa-copy'></i> {% trans "Copy" %}
+                  </a>
+                {% endif %}
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan='5' class='text-muted'>
+                {% if filter_form.filtered %}
+                  {% trans "No sent emails match your filters." %}
+                {% else %}
+                  {% trans "No sent emails yet." %}
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
     {% include "pretixcontrol/pagination.html" %}
   </div>
 {% endblock %}

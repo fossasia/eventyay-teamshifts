@@ -3928,22 +3928,24 @@ class ShiftClaimView(PublicShiftScheduleMixin, View):
         if role_id is None:
             return fail(_("Select a role to sign up for."))
 
+        shift_started_message = _("This shift has already started.")
+        signup_closed_message = _("Sign-up for shifts has closed. Please contact the organizers if you'd like to help.")
+        is_teamshifts_manager = has_any_teamshifts_permission(request.user, self.organizer, event, request=request)
+
         with scope(event=event):
             shift = get_object_or_404(Shift, pk=shift_pk, event=event)
+            if shift.start_time <= now():
+                return fail(shift_started_message)
+            if not self.self_signup_open and not is_teamshifts_manager:
+                return fail(signup_closed_message)
             sra = shift.role_assignments.select_related("role").filter(role_id=role_id).first()
             if sra is None:
                 return fail(_("This role is not configured for the shift."))
             if sra.role.is_restricted:
                 return fail(_("This role requires organizer assignment — you cannot sign up directly."))
-            if not self.self_signup_open and not has_any_teamshifts_permission(request.user, self.organizer, event, request=request):
-                return fail(_("Sign-up for shifts has closed. Please contact the organizers if you'd like to help."))
-            if shift.start_time <= now():
-                return fail(_("This shift has already started."))
 
             with transaction.atomic():
                 locked_shift = Shift.objects.select_for_update().get(pk=shift.pk, event=event)
-                if locked_shift.start_time <= now():
-                    return fail(_("This shift has already started."))
                 sra_locked = ShiftRoleAssignment.objects.select_for_update().get(pk=sra.pk)
                 existing = ShiftAssignment.objects.select_for_update().filter(shift=shift, team_member=request.user).first()
                 if existing and existing.role_id and existing.role_id != sra.role_id:
@@ -3972,6 +3974,10 @@ class ShiftClaimView(PublicShiftScheduleMixin, View):
                     )
                     if conflicting:
                         return fail(_("You are already assigned to another shift during this time."))
+                if locked_shift.start_time <= now():
+                    return fail(shift_started_message)
+                if not is_teamshifts_manager and not CallForTeamMembers.objects.get(event=event).self_signup_open:
+                    return fail(signup_closed_message)
                 previous_role_id = existing.role_id if existing else None
                 if self.member_application is None:
                     application, promoted = accept_manager_as_member(event=event, user=request.user)

@@ -5,6 +5,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.test import Client
 from django.urls import reverse
+from django.utils import translation
+from django.utils.formats import date_format
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
 from eventyay.base.models import Event, Organizer, Team, User
@@ -120,14 +122,22 @@ def _schedule_data(response):
 
 @pytest.mark.django_db
 def test_organizer_sets_close_time_in_event_timezone(event, organizer):
-    response = organizer.post(_url("schedule_self_signup", event), {"action": "save", "self_signup_closes_at": "2030-05-01T18:30"})
+    response = organizer.post(
+        _url("schedule_self_signup", event), {"action": "save", "self_signup_closes_at_0": "2030-05-01", "self_signup_closes_at_1": "18:30"}
+    )
 
     assert response.status_code == 302
     assert _closes_at(event) == datetime(2030, 5, 1, 18, 30, tzinfo=ZoneInfo("Asia/Singapore"))
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("data", [{"action": "clear", "self_signup_closes_at": "2030-05-01T18:30"}, {"action": "save", "self_signup_closes_at": ""}])
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"action": "clear", "self_signup_closes_at_0": "2030-05-01", "self_signup_closes_at_1": "18:30"},
+        {"action": "save", "self_signup_closes_at_0": "", "self_signup_closes_at_1": ""},
+    ],
+)
 def test_clearing_or_saving_empty_keeps_signup_open(event, organizer, data):
     _close_signup(event, now() - timedelta(hours=1))
 
@@ -138,14 +148,17 @@ def test_clearing_or_saving_empty_keeps_signup_open(event, organizer, data):
 
 @pytest.mark.django_db
 def test_invalid_close_time_is_rejected(event, organizer):
-    organizer.post(_url("schedule_self_signup", event), {"action": "save", "self_signup_closes_at": "not a date"})
+    closes_at = now() + timedelta(days=1)
+    _close_signup(event, closes_at)
 
-    assert _closes_at(event) is None
+    organizer.post(_url("schedule_self_signup", event), {"action": "save", "self_signup_closes_at_0": "not a date", "self_signup_closes_at_1": "18:30"})
+
+    assert _closes_at(event) == closes_at
 
 
 @pytest.mark.django_db
 def test_team_member_cannot_change_close_time(event, member):
-    response = member.post(_url("schedule_self_signup", event), {"action": "save", "self_signup_closes_at": "2030-05-01T18:30"})
+    response = member.post(_url("schedule_self_signup", event), {"action": "save", "self_signup_closes_at_0": "2030-05-01", "self_signup_closes_at_1": "18:30"})
 
     assert response.status_code in (302, 403, 404)
     assert _closes_at(event) is None
@@ -176,6 +189,8 @@ def test_member_can_sign_up_before_close_time_and_sees_notice(event, member, shi
 
     response = member.post(_url("public_shift_claim", event, pk=shift.pk), {"role_id": role.pk}, **AJAX)
     assert response.status_code == 200
+    with scopes_disabled():
+        assert ShiftAssignment.objects.filter(shift=shift, team_member=member.user, role=role).exists()
 
 
 @pytest.mark.django_db
@@ -228,6 +243,8 @@ def test_organizers_can_still_sign_themselves_up_after_close_time(request, event
 
     response = client.post(_url("public_shift_claim", event, pk=shift.pk), {"role_id": role.pk}, **AJAX)
     assert response.status_code == 200
+    with scopes_disabled():
+        assert ShiftAssignment.objects.filter(shift=shift, team_member=client.user, role=role).exists()
 
 
 @pytest.mark.django_db
@@ -259,8 +276,20 @@ def test_nobody_can_sign_up_for_a_started_shift(request, event, started_shift, r
 
 
 @pytest.mark.django_db
+def test_started_shift_is_reported_before_closed_signup(event, member, started_shift, role):
+    _close_signup(event, now() - timedelta(minutes=1))
+
+    response = member.post(_url("public_shift_claim", event, pk=started_shift.pk), {"role_id": role.pk}, **AJAX)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == STARTED_MESSAGE
+
+
+@pytest.mark.django_db
 def test_close_time_is_entered_and_shown_in_event_timezone(event, organizer, member, shift):
-    organizer.post(_url("schedule_self_signup", event), {"action": "save", "self_signup_closes_at": "2099-05-01T18:30"})
+    organizer.post(_url("schedule_self_signup", event), {"action": "save", "self_signup_closes_at_0": "2099-05-01", "self_signup_closes_at_1": "18:30"})
 
     assert _closes_at(event) == datetime(2099, 5, 1, 10, 30, tzinfo=ZoneInfo("UTC"))
-    assert "Sign-up for shifts closes on 2099-05-01 18:30." in member.get(_url("public_shift_schedule", event)).content.decode()
+    with translation.override("en"):
+        expected = date_format(datetime(2099, 5, 1, 18, 30), "SHORT_DATETIME_FORMAT")
+    assert f"Sign-up for shifts closes on {expected}." in member.get(_url("public_shift_schedule", event)).content.decode()

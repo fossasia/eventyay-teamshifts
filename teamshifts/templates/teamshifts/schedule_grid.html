@@ -1,5 +1,6 @@
 {% extends "teamshifts/base.html" %}
 
+{% load bootstrap3 %}
 {% load compress %}
 {% load event_tags %}
 {% load i18n %}
@@ -21,22 +22,18 @@
     {% csrf_token %}
   </form>
 
-  <dialog id="ts-self-signup-dialog" class="pretix-confirm-dialog" aria-labelledby="ts-self-signup-title">
+  <dialog id="ts-self-signup-dialog" class="pretix-confirm-dialog ts-self-signup-dialog" aria-labelledby="ts-self-signup-title">
     <form method="post" action="{% url 'plugins:teamshifts:schedule_self_signup' organizer=request.event.organizer.slug event=request.event.slug %}">
       {% csrf_token %}
       <h4 class="pretix-confirm-dialog__title" id="ts-self-signup-title">{% trans "Self sign-up" %}</h4>
-      <div class="form-group">
-        <label for="{{ self_signup_form.self_signup_closes_at.id_for_label }}">{{ self_signup_form.self_signup_closes_at.label }}</label>
-        {{ self_signup_form.self_signup_closes_at }}
-        <p class="help-block">
-          {% trans "After this time, team members can no longer sign up for shifts themselves. Organizers can still assign people. Leave empty to keep sign-up open." %}
-        </p>
-        <p class="help-block">{{ self_signup_form.self_signup_closes_at.help_text }}</p>
-      </div>
+      {% bootstrap_field self_signup_form.self_signup_closes_at %}
+      <p class="help-block">
+        {% trans "After this time, team members can no longer sign up for shifts themselves. Organizers can still assign people. Leave empty to keep sign-up open." %}
+      </p>
       <div class="pretix-confirm-dialog__actions text-right">
         <button type="button" class="btn btn-default" id="ts-self-signup-cancel">{% trans "Cancel" %}</button>
         <button type="submit" class="btn btn-default" name="action" value="clear" formnovalidate>{% trans "Clear" %}</button>
-        <button type="submit" class="btn btn-primary" name="action" value="save">{% trans "Save" %}</button>
+        <button type="submit" class="btn btn-primary" name="action" value="save" id="ts-self-signup-save">{% trans "Save" %}</button>
       </div>
     </form>
   </dialog>

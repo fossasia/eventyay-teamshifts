@@ -1122,12 +1122,14 @@ class SelfSignupCloseForm(forms.ModelForm):
     class Meta:
         model = CallForTeamMembers
         fields = ("self_signup_closes_at",)
+        field_classes = {
+            "self_signup_closes_at": SplitDateTimeField,
+        }
         widgets = {
-            "self_signup_closes_at": forms.DateTimeInput(attrs={"type": "datetime-local", "class": "form-control"}, format="%Y-%m-%dT%H:%M"),
+            "self_signup_closes_at": SplitDateTimePickerWidget(),
         }
 
     def __init__(self, *args, event=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["self_signup_closes_at"].input_formats = ["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"]
         if event is not None:
             self.fields["self_signup_closes_at"].help_text = get_tz_help(event)

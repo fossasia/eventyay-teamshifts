@@ -595,6 +595,10 @@ label .optional {
     width: 560px;
 }
 
+.ts-self-signup-dialog {
+    overflow: visible;
+}
+
 .ts-remove-members-dialog .help-block {
     margin-top: 0;
     padding-left: 20px;

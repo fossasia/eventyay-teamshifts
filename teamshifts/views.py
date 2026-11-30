@@ -3809,6 +3809,7 @@ class PublicShiftScheduleAPIView(PublicShiftScheduleMixin, View):
 
     def get(self, request, *args, **kwargs):
         event = self.event
+        is_teamshifts_manager = has_any_teamshifts_permission(request.user, request.organizer, event, request=request)
 
         with scope(event=event):
             data = {
@@ -3818,7 +3819,8 @@ class PublicShiftScheduleAPIView(PublicShiftScheduleMixin, View):
                 "current_user_name": request.user.get_full_name() or request.user.email,
                 "can_manage_shifts": has_teamshifts_permission(request.user, request.organizer, event, "can_teamshifts_create_shifts", request=request),
                 "shift_action_emails": _saved_shift_action_emails(self._email_choice_application()),
-                "can_self_signup": self.self_signup_open or has_any_teamshifts_permission(request.user, request.organizer, event, request=request),
+                "can_self_signup": self.self_signup_open or is_teamshifts_manager,
+                "self_signup_closes_at": self.self_signup_closes_at.isoformat() if self.self_signup_closes_at and not is_teamshifts_manager else None,
                 "event_start": event.date_from.isoformat() if event.date_from else "",
                 "event_end": event.date_to.isoformat() if event.date_to else "",
                 "timezone": str(event.timezone),
@@ -3878,6 +3880,7 @@ class PublicShiftScheduleView(PublicShiftScheduleMixin, TemplateView):
             "can_manage_shifts": can_manage_shifts,
             "shift_action_emails": _saved_shift_action_emails(self._email_choice_application()),
             "can_self_signup": self.self_signup_open or is_teamshifts_manager,
+            "self_signup_closes_at": self.self_signup_closes_at.isoformat() if self.self_signup_closes_at and not is_teamshifts_manager else None,
             "talks": [_shift_talk_payload(shift) for shift in shifts],
             "rooms": rooms,
             "roles": roles,

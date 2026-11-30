@@ -181,11 +181,14 @@ def test_grid_shows_signup_state(event, organizer, settings, closes_in, label):
 
 @pytest.mark.django_db
 def test_member_can_sign_up_before_close_time_and_sees_notice(event, member, shift, role):
-    _close_signup(event, now() + timedelta(days=1))
+    closes_at = now() + timedelta(days=1)
+    _close_signup(event, closes_at)
 
     page = member.get(_url("public_shift_schedule", event))
     assert "Sign-up for shifts closes on" in page.content.decode()
     assert _schedule_data(page)["can_self_signup"] is True
+    assert _schedule_data(page)["self_signup_closes_at"] == closes_at.isoformat()
+    assert member.get(_url("public_shift_schedule_api", event)).json()["self_signup_closes_at"] == closes_at.isoformat()
 
     response = member.post(_url("public_shift_claim", event, pk=shift.pk), {"role_id": role.pk}, **AJAX)
     assert response.status_code == 200
@@ -240,6 +243,7 @@ def test_organizers_can_still_sign_themselves_up_after_close_time(request, event
     page = client.get(_url("public_shift_schedule", event))
     assert "Sign-up for shifts" not in page.content.decode()
     assert _schedule_data(page)["can_self_signup"] is True
+    assert _schedule_data(page)["self_signup_closes_at"] is None
 
     response = client.post(_url("public_shift_claim", event, pk=shift.pk), {"role_id": role.pk}, **AJAX)
     assert response.status_code == 200

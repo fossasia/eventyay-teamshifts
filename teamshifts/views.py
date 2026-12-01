@@ -16,8 +16,10 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models import (
+    Case,
     CharField,
     Count,
+    DecimalField,
     DurationField,
     ExpressionWrapper,
     F,
@@ -30,10 +32,13 @@ from django.db.models import (
     Q,
     Subquery,
     Sum,
+    TextField,
     Value,
+    When,
 )
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, Coalesce, Lower, NullIf
+from django.db.models.functions import Cast, Coalesce, Length, Lower, NullIf, Replace
+from django.db.models.lookups import LessThanOrEqual
 from django.forms import inlineformset_factory
 from django.forms.models import model_to_dict
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect, JsonResponse
@@ -42,6 +47,7 @@ from django.urls import reverse
 from django.utils.cache import get_conditional_response, quote_etag
 from django.utils.decorators import method_decorator
 from django.utils.formats import date_format
+from django.utils.functional import cached_property
 from django.utils.html import escape, format_html, strip_tags
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.timezone import now
@@ -71,6 +77,7 @@ from .forms import (
     EmailComposeForm,
     EmailQueueEditForm,
     EmailTemplateForm,
+    SelfSignupCloseForm,
     ShiftForm,
     ShiftLocationForm,
     ShiftRoleAssignmentForm,
@@ -93,6 +100,7 @@ from .models import (
     CertificateStatus,
     EmailTemplateRoles,
     MemberVoucher,
+    QuestionVariant,
     Shift,
     ShiftAssignment,
     ShiftLocation,
@@ -921,17 +929,146 @@ class QuestionToggleView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, V
         return JsonResponse({"success": True, "field": field, "value": value})
 
 
+class CastToNumeric(Func):
+    """Cast to PostgreSQL's unconstrained ``numeric``, which keeps every digit of a decimal (unlike float)."""
+
+    template = "CAST(%(expressions)s AS numeric)"
+    output_field = DecimalField()
+
+
 class ApplicationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, PaginationMixin, Sortable, ListView):
     permission = None
     template_name = "teamshifts/applications.html"
     context_object_name = "applications"
     default_sort_field = "-created_at"
-    sortable_fields = ("user__fullname", "status", "created_at")
     secondary_sort = {
+        # An unknown sort key (e.g. a column that is no longer shown) falls back to the default order.
+        "": ["-created_at", "-pk"],
         "user__fullname": ["pk"],
         "status": ["pk"],
         "created_at": ["pk"],
     }
+    # How many application fields are shown as columns, in the order set on the form.
+    MAX_FIELD_COLUMNS = 4
+    # Sort key of each built-in field column. Custom question columns use QUESTION_SORT_PREFIX + question pk.
+    BUILTIN_COLUMN_SORT_KEYS = {
+        "full_name": "user__fullname",
+        "email": "user__email",
+        "phone": "phone",
+        "availability": "availability_notes",
+    }
+    QUESTION_SORT_PREFIX = "question_"
+    # Number answers are stored as str(Decimal), e.g. "12", "-0.5", "1E+3" or "1E-7".
+    NUMBER_ANSWER_REGEX = r"^-?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]{1,4})?$"
+    # With the exponent capped at 4 digits, this keeps every cast within PostgreSQL's numeric range.
+    MAX_NUMBER_ANSWER_LENGTH = 1000
+
+    @cached_property
+    def field_columns(self):
+        """The application field columns shown in the table, each with the key used to sort by it."""
+        event = self.request.event
+        with scope(event=event):
+            try:
+                cfm = event.call_for_team_members
+                field_order = normalize_field_order(list(cfm.field_order))
+            except CallForTeamMembers.DoesNotExist:
+                cfm = None
+                field_order = list(CFM_BUILTIN_FIELD_KEYS)
+
+            can_view_email = can_view_email_addresses(self.request.user, self.request.organizer, event, request=self.request)
+            custom_questions = {str(q.pk): q for q in TeamApplicationQuestion.objects.filter(event=event, active=True)}
+
+            active_keys = []
+            for k in field_order:
+                if k == "role":
+                    continue
+                if k == "email" and not can_view_email:
+                    continue
+                if k in CFM_BUILTIN_FIELD_KEYS:
+                    if cfm and getattr(cfm, f"ask_{k}", "optional") == "do_not_ask":
+                        continue
+                    active_keys.append(k)
+                elif str(k) in custom_questions:
+                    active_keys.append(k)
+
+            builtin_labels = {
+                "full_name": _("Name"),
+                "email": _("Email"),
+                "phone": _("Phone"),
+                "availability": _("Availability"),
+            }
+            columns = []
+            for raw_key in active_keys[: self.MAX_FIELD_COLUMNS]:
+                key = str(raw_key)
+                if key in self.BUILTIN_COLUMN_SORT_KEYS:
+                    columns.append({"key": key, "label": builtin_labels[key], "sort_key": self.BUILTIN_COLUMN_SORT_KEYS[key]})
+                elif key in custom_questions:
+                    question = custom_questions[key]
+                    columns.append(
+                        {
+                            "key": key,
+                            "label": question.question,
+                            "sort_key": f"{self.QUESTION_SORT_PREFIX}{question.pk}",
+                            "question": question,
+                        }
+                    )
+            return columns
+
+    @property
+    def sortable_fields(self):
+        # Only the columns shown are sortable, so email is sortable only for users who may see it.
+        return [col["sort_key"] for col in self.field_columns] + ["status", "created_at"]
+
+    @classmethod
+    def _answer_sort_value(cls, question):
+        """Expression that sorts a question's answers the way they are shown in the table.
+
+        Empty answers become NULL so they can be kept last in both directions.
+        """
+        answer = NullIf("answer", Value(""), output_field=TextField())
+        variant = question.variant
+        if variant == QuestionVariant.NUMBER:
+            # Cast only answers that are valid numbers; anything else sorts with the empty answers.
+            is_number = Q(answer__regex=cls.NUMBER_ANSWER_REGEX) & Q(LessThanOrEqual(Length("answer"), cls.MAX_NUMBER_ANSWER_LENGTH))
+            return Case(When(is_number, then=CastToNumeric("answer")), default=None, output_field=DecimalField())
+        if variant == QuestionVariant.BOOLEAN:
+            # Sort "No" before "Yes" in every language rather than by the translated words.
+            return Case(When(answer="false", then=Value(0)), When(answer="true", then=Value(1)), default=None, output_field=IntegerField())
+        if variant in (QuestionVariant.DATE, QuestionVariant.DATETIME):
+            # Stored as "YYYY-MM-DD[ HH:MM]", so text order is chronological order.
+            return answer
+        if variant == QuestionVariant.MULTIPLE:
+            # Selected options are stored one per line and shown comma-separated.
+            return Lower(Replace(answer, Value("\n"), Value(", "), output_field=TextField()))
+        # Text, URLs, phone numbers, countries and choice answers (stored as the displayed option text).
+        return Lower(answer)
+
+    def _field_column_sort_expression(self, sort_key):
+        for col in self.field_columns:
+            if col["sort_key"] != sort_key:
+                continue
+            if sort_key == "user__fullname":
+                # Name keeps the base Sortable handling.
+                return None
+            if sort_key == "user__email":
+                return Lower("user__email")
+            if sort_key in ("phone", "availability_notes"):
+                return Lower(NullIf(sort_key, Value(""), output_field=TextField()))
+            question = col["question"]
+            answers = TeamApplicationAnswer.objects.filter(application=OuterRef("pk"), question=question)
+            return Subquery(answers.annotate(sort_value=self._answer_sort_value(question)).values("sort_value")[:1])
+        return None
+
+    def sort_queryset(self, qs):
+        sort = self.request.GET.get("sort") or ""
+        descending = sort.startswith("-")
+        expression = self._field_column_sort_expression(sort[1:] if descending else sort)
+        if expression is None:
+            return super().sort_queryset(qs)
+        qs = qs.alias(column_sort=expression)
+        ordering = F("column_sort").desc(nulls_last=True) if descending else F("column_sort").asc(nulls_last=True)
+        # Applications with the same answer are listed by name.
+        return qs.order_by(ordering, Lower("user__fullname"), "pk")
 
     def get_queryset(self):
         event = self.request.event
@@ -967,46 +1104,7 @@ class ApplicationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
         with scope(event=event):
             status_filter = self.request.GET.get("status")
             search = self.request.GET.get("q", "").strip()
-
-            try:
-                cfm = event.call_for_team_members
-                field_order = normalize_field_order(list(cfm.field_order))
-            except CallForTeamMembers.DoesNotExist:
-                cfm = None
-                field_order = list(CFM_BUILTIN_FIELD_KEYS)
-
-            can_view_email = can_view_email_addresses(self.request.user, self.request.organizer, event, request=self.request)
-
-            custom_questions = {str(q.pk): q.question for q in TeamApplicationQuestion.objects.filter(event=event, active=True)}
-
-            active_keys = []
-            for k in field_order:
-                if k == "role":
-                    continue
-                if k == "email" and not can_view_email:
-                    continue
-                if k in CFM_BUILTIN_FIELD_KEYS:
-                    if cfm and getattr(cfm, f"ask_{k}", "optional") == "do_not_ask":
-                        continue
-                    active_keys.append(k)
-                elif str(k) in custom_questions:
-                    active_keys.append(k)
-
-            dynamic_keys = active_keys[:4]
-            columns = []
-
-            for raw_key in dynamic_keys:
-                key = str(raw_key)
-                if key == "full_name":
-                    columns.append({"key": key, "label": _("Name")})
-                elif key == "email":
-                    columns.append({"key": key, "label": _("Email")})
-                elif key == "phone":
-                    columns.append({"key": key, "label": _("Phone")})
-                elif key == "availability":
-                    columns.append({"key": key, "label": _("Availability")})
-                elif key in custom_questions:
-                    columns.append({"key": key, "label": custom_questions[key]})
+            columns = self.field_columns
 
             applications = list(ctx["applications"])
             for app in applications:
@@ -3491,6 +3589,9 @@ class ShiftScheduleGridEditorView(PluginActiveMixin, TeamShiftsPermissionRequire
         with scope(event=self.request.event):
             cfm = getattr(self.request.event, "call_for_team_members", None)
             ctx["shift_schedule_published"] = cfm.shift_schedule_published if cfm else False
+            ctx["self_signup_closes_at"] = cfm.self_signup_closes_at if cfm else None
+            ctx["self_signup_open"] = cfm.self_signup_open if cfm else True
+            ctx["self_signup_form"] = SelfSignupCloseForm(instance=cfm, event=self.request.event)
         return ctx
 
 
@@ -3513,6 +3614,33 @@ class ShiftScheduleTogglePublishView(PluginActiveMixin, TeamShiftsPermissionRequ
                 messages.success(request, _("Shift schedule has been published. Team members can now view it."))
             else:
                 messages.success(request, _("Shift schedule has been unpublished. Team members can no longer view it."))
+        return redirect(
+            reverse(
+                "plugins:teamshifts:schedule_grid",
+                kwargs={"organizer": request.organizer.slug, "event": event.slug},
+            )
+        )
+
+
+class ShiftScheduleSelfSignupView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, View):
+    permission = "can_teamshifts_create_shifts"
+
+    def post(self, request, *args, **kwargs):
+        event = request.event
+        with scope(event=event), transaction.atomic():
+            cfm, _created = CallForTeamMembers.objects.select_for_update().get_or_create(event=event)
+            if request.POST.get("action") == "clear":
+                cfm.self_signup_closes_at = None
+                cfm.save(update_fields=["self_signup_closes_at"])
+                messages.success(request, _("Settings saved."))
+            else:
+                form = SelfSignupCloseForm(data=request.POST, instance=cfm, event=event)
+                if form.is_valid():
+                    form.save()
+                    messages.success(request, _("Settings saved."))
+                else:
+                    for error in form.errors.get("self_signup_closes_at", []):
+                        messages.error(request, error)
         return redirect(
             reverse(
                 "plugins:teamshifts:schedule_grid",
@@ -3741,6 +3869,8 @@ class PublicShiftScheduleMixin:
         with scope(event=self.event):
             cfm = getattr(self.event, "call_for_team_members", None)
             self.shift_schedule_published = bool(cfm and cfm.shift_schedule_published)
+            self.self_signup_closes_at = cfm.self_signup_closes_at if cfm else None
+            self.self_signup_open = cfm.self_signup_open if cfm else True
         if not self.shift_schedule_published and self.redirect_unpublished_to_schedule:
             messages.info(
                 request,
@@ -3760,6 +3890,7 @@ class PublicShiftScheduleAPIView(PublicShiftScheduleMixin, View):
 
     def get(self, request, *args, **kwargs):
         event = self.event
+        is_teamshifts_manager = has_any_teamshifts_permission(request.user, request.organizer, event, request=request)
 
         with scope(event=event):
             data = {
@@ -3769,6 +3900,8 @@ class PublicShiftScheduleAPIView(PublicShiftScheduleMixin, View):
                 "current_user_name": request.user.get_full_name() or request.user.email,
                 "can_manage_shifts": has_teamshifts_permission(request.user, request.organizer, event, "can_teamshifts_create_shifts", request=request),
                 "shift_action_emails": _saved_shift_action_emails(self._email_choice_application()),
+                "can_self_signup": self.self_signup_open or is_teamshifts_manager,
+                "self_signup_closes_at": self.self_signup_closes_at.isoformat() if self.self_signup_closes_at and not is_teamshifts_manager else None,
                 "event_start": event.date_from.isoformat() if event.date_from else "",
                 "event_end": event.date_to.isoformat() if event.date_to else "",
                 "timezone": str(event.timezone),
@@ -3825,6 +3958,7 @@ class PublicShiftScheduleView(PublicShiftScheduleMixin, TemplateView):
             if allowed is not None:
                 roles_queryset = roles_queryset.filter(pk__in=allowed)
             roles = [{"id": role.id, "name": {"en": role.name}, "is_restricted": role.is_restricted} for role in roles_queryset]
+            is_teamshifts_manager = has_any_teamshifts_permission(self.request.user, self.organizer, event, request=self.request)
 
         rooms = [_serialize_location_room(loc) for loc in locations if _location_is_available(loc)]
 
@@ -3834,6 +3968,8 @@ class PublicShiftScheduleView(PublicShiftScheduleMixin, TemplateView):
             "current_user_name": self.request.user.get_full_name() or self.request.user.email,
             "can_manage_shifts": can_manage_shifts,
             "shift_action_emails": _saved_shift_action_emails(self._email_choice_application()),
+            "can_self_signup": self.self_signup_open or is_teamshifts_manager,
+            "self_signup_closes_at": self.self_signup_closes_at.isoformat() if self.self_signup_closes_at and not is_teamshifts_manager else None,
             "talks": [_shift_talk_payload(shift) for shift in shifts],
             "rooms": rooms,
             "roles": roles,
@@ -3854,6 +3990,9 @@ class PublicShiftScheduleView(PublicShiftScheduleMixin, TemplateView):
                 "schedule_data_json": _schedule_json(schedule_data),
                 "schedule_meta_json": _schedule_json({"exporters": build_shift_schedule_exporters(event)}),
                 "shift_schedule_published": True,
+                "self_signup_open": self.self_signup_open,
+                "self_signup_closes_at": self.self_signup_closes_at,
+                "show_self_signup_notice": not is_teamshifts_manager,
             }
         )
         return ctx
@@ -3881,8 +4020,16 @@ class ShiftClaimView(PublicShiftScheduleMixin, View):
         if role_id is None:
             return fail(_("Select a role to sign up for."))
 
+        shift_started_message = _("This shift has already started.")
+        signup_closed_message = _("Sign-up for shifts has closed. Please contact the organizers if you'd like to help.")
+        is_teamshifts_manager = has_any_teamshifts_permission(request.user, self.organizer, event, request=request)
+
         with scope(event=event):
             shift = get_object_or_404(Shift, pk=shift_pk, event=event)
+            if shift.start_time <= now():
+                return fail(shift_started_message)
+            if not self.self_signup_open and not is_teamshifts_manager:
+                return fail(signup_closed_message)
             sra = shift.role_assignments.select_related("role").filter(role_id=role_id).first()
             if sra is None:
                 return fail(_("This role is not configured for the shift."))
@@ -3890,7 +4037,7 @@ class ShiftClaimView(PublicShiftScheduleMixin, View):
                 return fail(_("This role requires organizer assignment — you cannot sign up directly."))
 
             with transaction.atomic():
-                Shift.objects.select_for_update().get(pk=shift.pk, event=event)
+                locked_shift = Shift.objects.select_for_update().get(pk=shift.pk, event=event)
                 sra_locked = ShiftRoleAssignment.objects.select_for_update().get(pk=sra.pk)
                 existing = ShiftAssignment.objects.select_for_update().filter(shift=shift, team_member=request.user).first()
                 if existing and existing.role_id and existing.role_id != sra.role_id:
@@ -3919,6 +4066,10 @@ class ShiftClaimView(PublicShiftScheduleMixin, View):
                     )
                     if conflicting:
                         return fail(_("You are already assigned to another shift during this time."))
+                if locked_shift.start_time <= now():
+                    return fail(shift_started_message)
+                if not is_teamshifts_manager and not CallForTeamMembers.objects.get(event=event).self_signup_open:
+                    return fail(signup_closed_message)
                 previous_role_id = existing.role_id if existing else None
                 if self.member_application is None:
                     application, promoted = accept_manager_as_member(event=event, user=request.user)

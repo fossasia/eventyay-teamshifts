@@ -399,6 +399,7 @@ class TeamRoleListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, Sor
         if not has_teamshifts_permission(request.user, request.organizer, request.event, "can_teamshifts_create_roles", request=request):
             raise PermissionDenied(_("You do not have permission to create roles."))
         form = TeamRoleForm(request.POST)
+        form.instance.event = request.event
         if form.is_valid():
             role = form.save(commit=False)
             role.event = request.event

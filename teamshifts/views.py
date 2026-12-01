@@ -4336,7 +4336,7 @@ class MyShiftsGlobalView(LoginRequiredMixin, PaginationMixin, ListView):
                 if search:
                     qs = qs.filter(shift__name__icontains=search)
 
-            return list(qs)
+            return qs
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)

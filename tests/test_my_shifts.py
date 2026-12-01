@@ -319,3 +319,89 @@ def test_my_shifts_global_table_matches_common_area(client, user, event, cfm, ac
     assert "<h1>My shifts</h1>" in content
     assert content.count("<table") == 1
     assert "<th>Event</th>" in content
+
+
+@pytest.mark.django_db
+def test_my_shifts_pagination_slices_queryset_lazily(client, user, event, cfm, accepted_application, team_role, global_url):
+    from django.db.models import QuerySet
+
+    base_time = now().replace(minute=0, second=0, microsecond=0)
+    shifts = [
+        Shift.objects.create(
+            event=event,
+            name=f"Shift {i:02d}",
+            start_time=base_time + timedelta(hours=i),
+            end_time=base_time + timedelta(hours=i + 1),
+        )
+        for i in range(30)
+    ]
+    ShiftRoleAssignment.objects.bulk_create([ShiftRoleAssignment(shift=s, role=team_role, capacity=5) for s in shifts])
+    ShiftAssignment.objects.bulk_create([ShiftAssignment(shift=s, team_member=user, role=team_role) for s in shifts])
+
+    client.force_login(user)
+
+    page1 = client.get(global_url)
+    assert page1.status_code == 200
+    assert isinstance(page1.context["paginator"].object_list, QuerySet)
+    assert page1.context["paginator"].object_list._result_cache is None
+    assert page1.context["is_paginated"] is True
+    assert page1.context["page_obj"].paginator.count == 30
+    assert page1.context["page_obj"].paginator.num_pages == 2
+    assert len(page1.context["assignments"]) == 25
+    assert b"Shift 00" in page1.content
+    assert b"Shift 25" not in page1.content
+
+    page2 = client.get(f"{global_url}?page=2")
+    assert page2.status_code == 200
+    assert page2.context["page_obj"].number == 2
+    assert len(page2.context["assignments"]) == 5
+    assert b"Shift 25" in page2.content
+    assert b"Shift 00" not in page2.content
+
+    page1_ids = {a.pk for a in page1.context["assignments"]}
+    page2_ids = {a.pk for a in page2.context["assignments"]}
+    assert page1_ids.isdisjoint(page2_ids)
+    assert len(page1_ids | page2_ids) == 30
+
+    sized = client.get(f"{global_url}?page_size=50")
+    assert sized.status_code == 200
+    assert sized.context["is_paginated"] is False
+    assert len(sized.context["assignments"]) == 30
+
+
+@pytest.mark.django_db
+def test_my_shifts_pagination_preserves_filters(client, user, event, cfm, accepted_application, team_role, global_url):
+    base_time = now().replace(minute=0, second=0, microsecond=0)
+    morning_shifts = [
+        Shift.objects.create(
+            event=event,
+            name=f"Morning {i:02d}",
+            start_time=base_time + timedelta(hours=i),
+            end_time=base_time + timedelta(hours=i + 1),
+        )
+        for i in range(28)
+    ]
+    evening_shift = Shift.objects.create(
+        event=event,
+        name="Evening Special",
+        start_time=base_time + timedelta(hours=40),
+        end_time=base_time + timedelta(hours=41),
+    )
+    all_shifts = [*morning_shifts, evening_shift]
+    ShiftRoleAssignment.objects.bulk_create([ShiftRoleAssignment(shift=s, role=team_role, capacity=5) for s in all_shifts])
+    ShiftAssignment.objects.bulk_create([ShiftAssignment(shift=s, team_member=user, role=team_role) for s in all_shifts])
+
+    client.force_login(user)
+
+    page1 = client.get(f"{global_url}?search=Morning")
+    assert page1.status_code == 200
+    assert page1.context["page_obj"].paginator.count == 28
+    assert len(page1.context["assignments"]) == 25
+    assert b"search=Morning" in page1.content
+    assert b"Evening Special" not in page1.content
+
+    page2 = client.get(f"{global_url}?search=Morning&page=2")
+    assert page2.status_code == 200
+    assert len(page2.context["assignments"]) == 3
+    assert b"Morning 27" in page2.content
+    assert b"Evening Special" not in page2.content

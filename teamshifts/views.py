@@ -1437,7 +1437,7 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
                     initial["individual_volunteers"] = list(draft.recipients.filter(user__isnull=False).values_list("user_id", flat=True))
                     initial["status"] = ApplicationStatus.ACCEPTED
             else:
-                initial["status"] = draft.status_filter or ""
+                initial["status"] = draft.recipient_group or draft.status_filter or ""
             return initial
         member_ids = self.request.GET.getlist("member_ids")
         if member_ids:
@@ -1514,9 +1514,7 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
             if status not in dict(EmailComposeForm(event=event, initial=self.get_initial()).fields["status"].choices):
                 status = ApplicationStatus.ACCEPTED
 
-            status_filter, recipient_group = (
-                ("", "") if volunteer_ids else split_send_to(status)
-            )
+            status_filter, recipient_group = ("", "") if volunteer_ids else split_send_to(status)
 
             # An unusable explicit selection must never fall back to the (broader) "Send to" choice.
             if volunteer_ids or not posted_volunteers:
@@ -1552,20 +1550,13 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
         people = list(form.cleaned_data.get("individual_volunteers") or [])
         volunteer_ids = [volunteer.pk for volunteer in people]
 
-        status, recipient_group = (
-            ("", "") if volunteer_ids
-            else split_send_to(form.cleaned_data.get("status") or "")
-        )
+        status, recipient_group = ("", "") if volunteer_ids else split_send_to(form.cleaned_data.get("status") or "")
         send_after = form.cleaned_data.get("send_after")
 
         if volunteer_ids:
-            recipients = get_recipients(
-                event, status="", user_ids=volunteer_ids
-            )
+            recipients = get_recipients(event, status="", user_ids=volunteer_ids)
         else:
-            recipients = get_recipients(
-                event, status=status, group=recipient_group
-            )
+            recipients = get_recipients(event, status=status, group=recipient_group)
 
         recipients = [user for user in recipients if user.email and user.email.strip()]
         send_after = form.cleaned_data.get("send_after")

@@ -210,14 +210,16 @@ def test_dispatch_scheduled_emails_enqueues_due_queues(event):
     assert enqueued_queue_ids == {q1.pk, q2.pk}
 
 
-
 @pytest.mark.django_db
 def test_queue_email_duplicate_submission_is_not_dispatched_twice(event, accepted_user):
     submission_key = uuid.uuid4()
 
     with patch("teamshifts.services.email._dispatch") as mock_dispatch:
         queue = queue_email(
-            event, "First subject", "First message", [accepted_user],
+            event,
+            "First subject",
+            "First message",
+            [accepted_user],
             submission_key=submission_key,
         )
 
@@ -226,7 +228,10 @@ def test_queue_email_duplicate_submission_is_not_dispatched_twice(event, accepte
         assert queue.sent_at is None
 
         duplicate = queue_email(
-            event, "Changed subject", "Changed message", [],
+            event,
+            "Changed subject",
+            "Changed message",
+            [],
             submission_key=submission_key,
         )
 
@@ -248,13 +253,19 @@ def test_queue_email_existing_draft_is_updated_and_dispatched(event, accepted_us
 
     with patch("teamshifts.services.email._dispatch") as mock_dispatch:
         draft = queue_email(
-            event, "Draft subject", "Draft message", [],
+            event,
+            "Draft subject",
+            "Draft message",
+            [],
             submission_key=submission_key,
             is_draft=True,
         )
 
         sent = queue_email(
-            event, "Final subject", "Final message", [accepted_user],
+            event,
+            "Final subject",
+            "Final message",
+            [accepted_user],
             submission_key=submission_key,
             is_draft=False,
         )
@@ -277,7 +288,10 @@ def test_queue_email_existing_draft_is_updated_and_dispatched(event, accepted_us
 def test_queue_email_recovers_from_submission_key_integrity_error(event, accepted_user):
     submission_key = uuid.uuid4()
     existing = queue_email(
-        event, "Existing subject", "Existing message", [accepted_user],
+        event,
+        "Existing subject",
+        "Existing message",
+        [accepted_user],
         submission_key=submission_key,
         dispatch=False,
     )
@@ -290,7 +304,10 @@ def test_queue_email_recovers_from_submission_key_integrity_error(event, accepte
         patch("teamshifts.services.email._dispatch") as mock_dispatch,
     ):
         result = queue_email(
-            event, "Duplicate subject", "Duplicate message", [],
+            event,
+            "Duplicate subject",
+            "Duplicate message",
+            [],
             submission_key=submission_key,
         )
 

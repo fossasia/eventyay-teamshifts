@@ -582,6 +582,7 @@ class EmailComposeForm(forms.Form):
         self.fields["submission_key"] = forms.UUIDField(
             widget=forms.HiddenInput,
             initial=uuid.uuid4,
+            required=False,
         )
         self._event = event
         locales = list(event.settings.get("locales") or [event.settings.locale])

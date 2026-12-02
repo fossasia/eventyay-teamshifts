@@ -189,10 +189,12 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const emailSelectedBtn = document.getElementById("email-selected-btn");
+    const emailSelectedCount = document.getElementById("email-selected-count");
 
-    if (emailSelectedBtn) {
+    if (emailSelectedBtn && emailSelectedCount) {
         const updateEmailSelected = () => {
             const checked = document.querySelectorAll(".member-checkbox:checked");
+            emailSelectedCount.textContent = checked.length;
             emailSelectedBtn.disabled = checked.length === 0;
         };
 

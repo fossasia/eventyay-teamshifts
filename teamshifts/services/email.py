@@ -2,7 +2,7 @@ import logging
 from collections.abc import Iterable
 from datetime import datetime, time, timedelta
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils.timezone import now
 from django_scopes import scope
 from eventyay.base.models import Event, User
@@ -100,13 +100,24 @@ def queue_email(
         }
 
         if submission_key:
-            queue, created = TeamShiftsEmailQueue.objects.get_or_create(
-                event=event,
-                submission_key=submission_key,
-                defaults=defaults,
-            )
+            try:
+                with transaction.atomic():
+                    queue, created = TeamShiftsEmailQueue.objects.get_or_create(
+                        event=event,
+                        submission_key=submission_key,
+                        defaults=defaults,
+                    )
+            except IntegrityError:
+                queue = TeamShiftsEmailQueue.objects.get(
+                    event=event,
+                    submission_key=submission_key,
+                )
+                created = False
+
+            was_draft = not created and queue.is_draft
+
             if not created:
-                if queue.sent_at:
+                if queue.sent_at or not was_draft:
                     return queue
 
                 for field, value in defaults.items():
@@ -117,9 +128,12 @@ def queue_email(
                 event=event,
                 **defaults,
             )
+            created = True
+            was_draft = False
+
         _set_recipients(queue, recipients)
 
-        if dispatch and not is_draft:
+        if dispatch and not is_draft and (created or was_draft):
             _dispatch(event.pk, queue.pk, eta=send_after)
 
         return queue

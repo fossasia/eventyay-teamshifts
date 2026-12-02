@@ -15,6 +15,7 @@ from django.views.generic import View
 from django_scopes import scope
 from eventyay.base.models import CachedFile
 from eventyay.base.views.tasks import AsyncAction
+from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.pdf import BaseEditorView
 
 from .forms import CertificateSettingsForm
@@ -30,7 +31,7 @@ from .pdf import (
     preview_context,
     render_certificate_pdf,
 )
-from .permissions import TeamShiftsPermissionRequiredMixin, can_view_email_addresses
+from .permissions import TeamShiftsPermissionRequiredMixin, can_view_email_addresses, teamshifts_permission_required
 from .services.certificates import (
     event_has_ended,
     event_last_day,
@@ -109,8 +110,10 @@ class CertificateSettingsView(PluginActiveMixin, TeamShiftsPermissionRequiredMix
                 }
             )
         qualifying = [row for row in rows if row["qualifies"]]
-        generate_count = sum(1 for row in qualifying if not row["sent"])
+        # Generating also rebuilds certificates that were already sent, so every qualifying member counts.
+        generate_count = len(qualifying)
         send_count = sum(1 for row in qualifying if row["generated"] and not row["sent"])
+        ungenerated_count = sum(1 for row in qualifying if not row["generated"])
         members_url = reverse("plugins:teamshifts:members", kwargs={"organizer": request.organizer.slug, "event": event.slug})
         return {
             "form": form,
@@ -119,13 +122,13 @@ class CertificateSettingsView(PluginActiveMixin, TeamShiftsPermissionRequiredMix
             "generate_count": generate_count,
             "send_count": send_count,
             "can_download": any(row["generated"] for row in qualifying),
-            "generation_hint": self._generation_hint(event, settings, qualifying, generate_count, send_count, members_url),
+            "generation_hint": self._generation_hint(event, settings, qualifying, ungenerated_count, send_count, members_url),
             "placeholders": CERTIFICATE_PLACEHOLDERS,
             "rows": rows,
             "can_view_email": can_view_email_addresses(request.user, request.organizer, event, request=request),
         }
 
-    def _generation_hint(self, event, settings, qualifying, generate_count, send_count, members_url):
+    def _generation_hint(self, event, settings, qualifying, ungenerated_count, send_count, members_url):
         if settings.require_after_event_end and not event_has_ended(event):
             last_day = date_format(event_last_day(event), "DATE_FORMAT")
             if settings.trigger == CertificateTrigger.AUTO:
@@ -135,16 +138,17 @@ class CertificateSettingsView(PluginActiveMixin, TeamShiftsPermissionRequiredMix
             return _("No member meets the qualification conditions yet.")
         if send_count:
             return ngettext(
-                "%(count)d certificate is ready to send. Generating again updates it, e.g. after a design change.",
-                "%(count)d certificates are ready to send. Generating again updates them, e.g. after a design change.",
+                "%(count)d certificate is ready to send. Generating again updates it and any already sent, e.g. after a design change. No emails are sent.",
+                "%(count)d certificates are ready to send. Generating again updates them and any already sent, e.g. after a design change. No emails are sent.",
                 send_count,
             ) % {"count": send_count}
-        if generate_count:
+        if ungenerated_count:
             return _("Generate certificates first.")
         return format_html(
             ngettext(
-                'The certificate has been sent. To resend it, use the <a href="{url}">Members page</a>.',
-                'All {count} certificates have been sent. To resend to someone, use the <a href="{url}">Members page</a>.',
+                'The certificate has been sent. After a design change, generate again to update it, or resend it from the <a href="{url}">Members page</a>.',
+                "All {count} certificates have been sent. After a design change, generate again to update them, "
+                'or resend to someone from the <a href="{url}">Members page</a>.',
                 len(qualifying),
             ),
             count=len(qualifying),
@@ -220,15 +224,38 @@ class CertificateDefaultPdfView(PluginActiveMixin, TeamShiftsPermissionRequiredM
         return response
 
 
-class CertificateEditorView(PluginActiveMixin, BaseEditorView):
-    permission = "can_change_settings"
+_JSON_SCRIPT_ESCAPES = {
+    ord(">"): "\\u003e",
+    ord("<"): "\\u003c",
+    ord("&"): "\\u0026",
+}
+
+
+def escape_json_for_html(json_str: str) -> str:
+    """Escapes HTML-significant characters in JSON strings to prevent script injection."""
+    return json_str.translate(_JSON_SCRIPT_ESCAPES)
+
+
+class CertificateEditorView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, BaseEditorView):
+    permission = "can_teamshifts_manage_applicants"
     template_name = "teamshifts/certificate_editor.html"
     accepted_formats = ("application/pdf", "image/png", "image/jpeg")
     title = _("Member certificate layout")
 
+    @classmethod
+    def as_view(cls, **initkwargs):
+        view = super(EventPermissionRequiredMixin, cls).as_view(**initkwargs)
+        return teamshifts_permission_required(cls.permission)(view)
+
     @cached_property
     def certificate_settings(self):
         return get_certificate_settings(self.request.event)
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        if "layout" in ctx and isinstance(ctx["layout"], str):
+            ctx["layout"] = escape_json_for_html(ctx["layout"])
+        return ctx
 
     def get_variables(self):
         return editor_variables()

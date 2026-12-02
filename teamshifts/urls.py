@@ -71,15 +71,16 @@ event_patterns = [
         name="public_shift_members",
         require_live=False,
     ),
-    path(
-        "teamshifts/my-shifts/",
-        views.MyShiftsView.as_view(),
+    event_url(
+        r"^teamshifts/my-shifts/$",
+        views.MyShiftsRedirectView.as_view(),
         name="my_shifts",
+        require_live=False,
     ),
-    path(
-        "teamshifts/my-shifts/<int:pk>/checkout/",
-        views.ShiftCheckOutView.as_view(),
-        name="shift_checkout",
+    event_url(
+        r"^teamshifts/my-shifts/(?P<pk>\d+)/checkout/$",
+        views.ShiftCheckOutRedirectView.as_view(),
+        require_live=False,
     ),
 ]
 
@@ -118,6 +119,11 @@ urlpatterns = [
         "common/my-shifts/certificate/<int:event_id>/",
         views.MyShiftsCertificateDownloadView.as_view(),
         name="my_shifts_certificate_download",
+    ),
+    path(
+        "common/my-shifts/<int:pk>/checkout/",
+        views.ShiftCheckOutView.as_view(),
+        name="shift_checkout",
     ),
     path(
         "teamshifts/event/<orgslug:organizer>/<slug:event>/",
@@ -305,6 +311,11 @@ urlpatterns = [
         name="email_template_edit",
     ),
     path(
+        "teamshifts/event/<orgslug:organizer>/<slug:event>/emails/templates/<str:role>/reset/",
+        views.EmailTemplateResetView.as_view(),
+        name="email_template_reset",
+    ),
+    path(
         "teamshifts/event/<orgslug:organizer>/<slug:event>/emails/templates/custom/add/",
         views.CustomEmailTemplateCreateView.as_view(),
         name="custom_email_template_create",
@@ -393,6 +404,11 @@ urlpatterns = [
         "teamshifts/event/<orgslug:organizer>/<slug:event>/schedule/toggle-publish/",
         views.ShiftScheduleTogglePublishView.as_view(),
         name="schedule_toggle_publish",
+    ),
+    path(
+        "teamshifts/event/<orgslug:organizer>/<slug:event>/schedule/self-signup/",
+        views.ShiftScheduleSelfSignupView.as_view(),
+        name="schedule_self_signup",
     ),
     path(
         "teamshifts/event/<orgslug:organizer>/<slug:event>/emails/<int:pk>/send/",

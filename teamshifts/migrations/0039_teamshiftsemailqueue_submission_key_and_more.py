@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("base", "0001_initial"),
-        ("teamshifts", "0034_shift_reminders"),
+        ("teamshifts", "0038_self_signup_closes_at"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

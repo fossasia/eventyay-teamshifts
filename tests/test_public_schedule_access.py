@@ -37,7 +37,9 @@ def shift(event):
     with scopes_disabled():
         CallForTeamMembers.objects.create(event=event, title="Join", active=True, shift_schedule_published=True)
         location = ShiftLocation.objects.create(event=event, name="Main Hall")
-        return Shift.objects.create(event=event, name="Morning Shift", location=location, start_time=now(), end_time=now() + timedelta(hours=3))
+        return Shift.objects.create(
+            event=event, name="Morning Shift", location=location, start_time=now() + timedelta(hours=1), end_time=now() + timedelta(hours=4)
+        )
 
 
 def _login_with_team(client, event, **team_kwargs):
@@ -98,7 +100,10 @@ def test_managers_can_claim_and_withdraw_shifts_without_applying(client, event, 
     with scopes_disabled():
         application = TeamMemberApplication.objects.get(event=event, user__email="user@example.com")
     assert application.status == ApplicationStatus.ACCEPTED
-    assert client.get(_url("my_shifts", event)).status_code == 200
+    redirect_resp = client.get(_url("my_shifts", event))
+    assert redirect_resp.status_code == 302
+    assert redirect_resp.url == reverse("plugins:teamshifts:my_shifts_global")
+    assert client.get(reverse("plugins:teamshifts:my_shifts_global")).status_code == 200
 
     withdraw = client.post(_url("public_shift_withdraw", event, pk=shift.pk), {"role_id": role.pk}, **headers)
     assert withdraw.status_code == 200

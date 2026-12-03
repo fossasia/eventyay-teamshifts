@@ -1,4 +1,4 @@
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 from django import forms
 from django.db.models import Count, F, IntegerField, OuterRef, Q, Subquery
@@ -191,6 +191,11 @@ class MemberFilterForm(TeamShiftsFilterForm):
         choices=(("", _("All certificate statuses")),) + tuple(CertificateStatus.choices),
         required=False,
     )
+    hours = forms.ChoiceField(
+        label=_("Hours scheduled"),
+        choices=(("", _("All hours")), ("none", _("No hours scheduled")), ("some", _("Has hours scheduled"))),
+        required=False,
+    )
 
     def __init__(self, *args, event=None, hide_emails=False, vouchers_enabled=False, **kwargs):
         self.event = event
@@ -244,6 +249,12 @@ class MemberFilterForm(TeamShiftsFilterForm):
         certificate_status = fdata.get("certificate")
         if certificate_status in CertificateStatus.values:
             queryset = queryset.filter(self.certificate_status_filter(certificate_status))
+
+        hours = fdata.get("hours")
+        if hours == "some":
+            queryset = queryset.filter(hours_scheduled__gt=timedelta(0))
+        elif hours == "none":
+            queryset = queryset.filter(Q(hours_scheduled__isnull=True) | Q(hours_scheduled=timedelta(0)))
 
         return self.apply_ordering(queryset)
 

@@ -26,6 +26,7 @@ from django.db.models import (
     IntegerField,
     JSONField,
     Max,
+    Min,
     OuterRef,
     Prefetch,
     Q,
@@ -90,6 +91,7 @@ from .forms import (
     EmailComposeForm,
     EmailQueueEditForm,
     EmailTemplateForm,
+    SelfSignupCloseForm,
     ShiftForm,
     ShiftLocationForm,
     ShiftRoleAssignmentForm,
@@ -2554,7 +2556,40 @@ class ShiftDeleteView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, Dele
 MAX_DB_INTEGER = 2147483647
 
 
-class MembersQuerysetMixin(FilteredListMixin):
+class MembersQuerysetMixin(FilteredListMixin, Sortable):
+    default_sort_field = "name_sort"
+    secondary_sort = {
+        # An unknown sort key falls back to the default name order instead of creation order.
+        "": ["name_sort", "user__email", "pk"],
+        "name_sort": ["user__email", "pk"],
+        "user__email": ["name_sort", "pk"],
+        "role_sort": ["name_sort", "user__email", "pk"],
+        "shifts_assigned": ["name_sort", "user__email", "pk"],
+        "shifts_checked_in": ["shifts_assigned", "name_sort", "user__email", "pk"],
+        "hours_sort": ["name_sort", "user__email", "pk"],
+        "voucher_sort": ["name_sort", "user__email", "pk"],
+        "certificate_sort": ["name_sort", "user__email", "pk"],
+        "arrived": ["name_sort", "user__email", "pk"],
+    }
+
+    @cached_property
+    def _can_view_email(self):
+        return can_view_email_addresses(self.request.user, self.request.organizer, self.request.event, request=self.request)
+
+    @cached_property
+    def _vouchers_on(self):
+        return self._vouchers_enabled(self._get_voucher_settings())
+
+    @property
+    def sortable_fields(self):
+        # Email and voucher columns are only shown to some users, so they are only sortable for them.
+        fields = ["name_sort", "role_sort", "shifts_assigned", "shifts_checked_in", "hours_sort", "certificate_sort", "arrived"]
+        if self._can_view_email:
+            fields.append("user__email")
+        if self._vouchers_on:
+            fields.append("voucher_sort")
+        return fields
+
     def get_queryset(self):
         event = self.request.event
         with scope(event=event):
@@ -2591,7 +2626,29 @@ class MembersQuerysetMixin(FilteredListMixin):
                     ),
                 )
             )
-            return self.apply_filters(qs)
+            qs = self.apply_filters(qs)
+            qs = qs.annotate(
+                # The table shows the email when there is no full name, so sort by what is shown.
+                name_sort=Lower(Coalesce(NullIf("user__fullname", Value("")), "user__email", output_field=CharField())),
+                # Nulls would sort first when descending, so members without roles or hours count as empty.
+                role_sort=Coalesce(Min(Lower("user__shift_assignments__role__name"), filter=Q(user__shift_assignments__shift__event=event)), Value("")),
+                hours_sort=Coalesce(F("hours_scheduled"), Value(timedelta(0)), output_field=DurationField()),
+                # Same order as the certificate status badge: not generated, generated, sent, downloaded.
+                certificate_sort=Case(
+                    When(MemberFilterForm.certificate_status_filter(CertificateStatus.DOWNLOADED), then=Value(3)),
+                    When(MemberFilterForm.certificate_status_filter(CertificateStatus.SENT), then=Value(2)),
+                    When(MemberFilterForm.certificate_status_filter(CertificateStatus.GENERATED), then=Value(1)),
+                    default=Value(0),
+                    output_field=IntegerField(),
+                ),
+                voucher_sort=Case(
+                    When(MemberFilterForm.voucher_status_filter(VoucherStatus.CLAIMED), then=Value(2)),
+                    When(voucher_assignment__status=VoucherStatus.SENT, then=Value(1)),
+                    default=Value(0),
+                    output_field=IntegerField(),
+                ),
+            )
+            return self.sort_queryset(qs)
 
     def build_filter_form(self):
         can_view_email = can_view_email_addresses(self.request.user, self.request.organizer, self.request.event, request=self.request)
@@ -2631,6 +2688,9 @@ class MembersListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, Memb
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         event = self.request.event
+        sort = self.request.GET.get("sort", "")
+        sort_field = sort[1:] if sort.startswith("-") else sort
+        ctx["current_ordering"] = sort if sort_field in self.sortable_fields else self.default_sort_field
         with scope(event=event):
             ctx["roles"] = list(TeamRole.objects.filter(event=event))
         ctx["voucher_status_choices"] = VoucherStatus.choices
@@ -2667,7 +2727,7 @@ class MembersListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, Memb
             )
             filters = {
                 key: self.request.GET[key].strip()
-                for key in ("query", "q", "role", "voucher", "certificate", "arrived")
+                for key in ("query", "q", "role", "voucher", "certificate", "arrived", "hours", "sort")
                 if self.request.GET.get(key, "").strip()
             }
             ctx["download_xlsx_url"] = f"{download_url}?{urlencode({**filters, '_format': EXPORT_FORMAT_XLSX})}"
@@ -3357,6 +3417,9 @@ class ShiftScheduleGridEditorView(PluginActiveMixin, TeamShiftsPermissionRequire
         with scope(event=self.request.event):
             cfm = getattr(self.request.event, "call_for_team_members", None)
             ctx["shift_schedule_published"] = cfm.shift_schedule_published if cfm else False
+            ctx["self_signup_closes_at"] = cfm.self_signup_closes_at if cfm else None
+            ctx["self_signup_open"] = cfm.self_signup_open if cfm else True
+            ctx["self_signup_form"] = SelfSignupCloseForm(instance=cfm, event=self.request.event)
         return ctx
 
 
@@ -3379,6 +3442,33 @@ class ShiftScheduleTogglePublishView(PluginActiveMixin, TeamShiftsPermissionRequ
                 messages.success(request, _("Shift schedule has been published. Team members can now view it."))
             else:
                 messages.success(request, _("Shift schedule has been unpublished. Team members can no longer view it."))
+        return redirect(
+            reverse(
+                "plugins:teamshifts:schedule_grid",
+                kwargs={"organizer": request.organizer.slug, "event": event.slug},
+            )
+        )
+
+
+class ShiftScheduleSelfSignupView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, View):
+    permission = "can_teamshifts_create_shifts"
+
+    def post(self, request, *args, **kwargs):
+        event = request.event
+        with scope(event=event), transaction.atomic():
+            cfm, _created = CallForTeamMembers.objects.select_for_update().get_or_create(event=event)
+            if request.POST.get("action") == "clear":
+                cfm.self_signup_closes_at = None
+                cfm.save(update_fields=["self_signup_closes_at"])
+                messages.success(request, _("Settings saved."))
+            else:
+                form = SelfSignupCloseForm(data=request.POST, instance=cfm, event=event)
+                if form.is_valid():
+                    form.save()
+                    messages.success(request, _("Settings saved."))
+                else:
+                    for error in form.errors.get("self_signup_closes_at", []):
+                        messages.error(request, error)
         return redirect(
             reverse(
                 "plugins:teamshifts:schedule_grid",
@@ -3607,6 +3697,8 @@ class PublicShiftScheduleMixin:
         with scope(event=self.event):
             cfm = getattr(self.event, "call_for_team_members", None)
             self.shift_schedule_published = bool(cfm and cfm.shift_schedule_published)
+            self.self_signup_closes_at = cfm.self_signup_closes_at if cfm else None
+            self.self_signup_open = cfm.self_signup_open if cfm else True
         if not self.shift_schedule_published and self.redirect_unpublished_to_schedule:
             messages.info(
                 request,
@@ -3626,6 +3718,7 @@ class PublicShiftScheduleAPIView(PublicShiftScheduleMixin, View):
 
     def get(self, request, *args, **kwargs):
         event = self.event
+        is_teamshifts_manager = has_any_teamshifts_permission(request.user, request.organizer, event, request=request)
 
         with scope(event=event):
             data = {
@@ -3635,6 +3728,8 @@ class PublicShiftScheduleAPIView(PublicShiftScheduleMixin, View):
                 "current_user_name": request.user.get_full_name() or request.user.email,
                 "can_manage_shifts": has_teamshifts_permission(request.user, request.organizer, event, "can_teamshifts_create_shifts", request=request),
                 "shift_action_emails": _saved_shift_action_emails(self._email_choice_application()),
+                "can_self_signup": self.self_signup_open or is_teamshifts_manager,
+                "self_signup_closes_at": self.self_signup_closes_at.isoformat() if self.self_signup_closes_at and not is_teamshifts_manager else None,
                 "event_start": event.date_from.isoformat() if event.date_from else "",
                 "event_end": event.date_to.isoformat() if event.date_to else "",
                 "timezone": str(event.timezone),
@@ -3683,6 +3778,7 @@ class PublicShiftScheduleView(PublicShiftScheduleMixin, TemplateView):
             shifts = list(_public_shifts_queryset(event))
             roles = [{"id": role.id, "name": {"en": role.name}, "is_restricted": role.is_restricted} for role in event.team_roles.all()]
             can_manage_shifts = has_teamshifts_permission(self.request.user, self.organizer, event, "can_teamshifts_create_shifts", request=self.request)
+            is_teamshifts_manager = has_any_teamshifts_permission(self.request.user, self.organizer, event, request=self.request)
 
         rooms = [_serialize_location_room(loc) for loc in locations if _location_is_available(loc)]
 
@@ -3692,6 +3788,8 @@ class PublicShiftScheduleView(PublicShiftScheduleMixin, TemplateView):
             "current_user_name": self.request.user.get_full_name() or self.request.user.email,
             "can_manage_shifts": can_manage_shifts,
             "shift_action_emails": _saved_shift_action_emails(self._email_choice_application()),
+            "can_self_signup": self.self_signup_open or is_teamshifts_manager,
+            "self_signup_closes_at": self.self_signup_closes_at.isoformat() if self.self_signup_closes_at and not is_teamshifts_manager else None,
             "talks": [_shift_talk_payload(shift) for shift in shifts],
             "rooms": rooms,
             "roles": roles,
@@ -3712,6 +3810,9 @@ class PublicShiftScheduleView(PublicShiftScheduleMixin, TemplateView):
                 "schedule_data_json": _schedule_json(schedule_data),
                 "schedule_meta_json": _schedule_json({"exporters": build_shift_schedule_exporters(event)}),
                 "shift_schedule_published": True,
+                "self_signup_open": self.self_signup_open,
+                "self_signup_closes_at": self.self_signup_closes_at,
+                "show_self_signup_notice": not is_teamshifts_manager,
             }
         )
         return ctx
@@ -3739,8 +3840,16 @@ class ShiftClaimView(PublicShiftScheduleMixin, View):
         if role_id is None:
             return fail(_("Select a role to sign up for."))
 
+        shift_started_message = _("This shift has already started.")
+        signup_closed_message = _("Sign-up for shifts has closed. Please contact the organizers if you'd like to help.")
+        is_teamshifts_manager = has_any_teamshifts_permission(request.user, self.organizer, event, request=request)
+
         with scope(event=event):
             shift = get_object_or_404(Shift, pk=shift_pk, event=event)
+            if shift.start_time <= now():
+                return fail(shift_started_message)
+            if not self.self_signup_open and not is_teamshifts_manager:
+                return fail(signup_closed_message)
             sra = shift.role_assignments.select_related("role").filter(role_id=role_id).first()
             if sra is None:
                 return fail(_("This role is not configured for the shift."))
@@ -3748,7 +3857,7 @@ class ShiftClaimView(PublicShiftScheduleMixin, View):
                 return fail(_("This role requires organizer assignment — you cannot sign up directly."))
 
             with transaction.atomic():
-                Shift.objects.select_for_update().get(pk=shift.pk, event=event)
+                locked_shift = Shift.objects.select_for_update().get(pk=shift.pk, event=event)
                 sra_locked = ShiftRoleAssignment.objects.select_for_update().get(pk=sra.pk)
                 existing = ShiftAssignment.objects.select_for_update().filter(shift=shift, team_member=request.user).first()
                 if existing and existing.role_id and existing.role_id != sra.role_id:
@@ -3777,6 +3886,10 @@ class ShiftClaimView(PublicShiftScheduleMixin, View):
                     )
                     if conflicting:
                         return fail(_("You are already assigned to another shift during this time."))
+                if locked_shift.start_time <= now():
+                    return fail(shift_started_message)
+                if not is_teamshifts_manager and not CallForTeamMembers.objects.get(event=event).self_signup_open:
+                    return fail(signup_closed_message)
                 previous_role_id = existing.role_id if existing else None
                 if self.member_application is None:
                     application, promoted = accept_manager_as_member(event=event, user=request.user)
@@ -4410,6 +4523,14 @@ class VoucherSettingsView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
 
 class BulkSendVouchersView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, View):
     permission = "can_teamshifts_manage_applicants"
+    # Members list filters and sort that the form posts back so the organizer returns to the same view.
+    # The page is left out: sending a voucher can shrink a filtered list, and a page past the end is a 404.
+    LIST_PARAMS = ("query", "q", "role", "voucher", "certificate", "arrived", "hours", "sort", "page_size")
+
+    def _members_redirect(self, request):
+        url = reverse("plugins:teamshifts:members", kwargs={"organizer": request.organizer.slug, "event": request.event.slug})
+        params = {key: request.GET[key] for key in self.LIST_PARAMS if request.GET.get(key)}
+        return redirect(f"{url}?{urlencode(params)}" if params else url)
 
     def post(self, request, *args, **kwargs):
         from .services.vouchers import allocate_and_send_vouchers
@@ -4419,11 +4540,7 @@ class BulkSendVouchersView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin,
 
         if not member_ids:
             messages.warning(request, _("No members selected."))
-            return redirect(
-                "plugins:teamshifts:members",
-                organizer=request.organizer.slug,
-                event=event.slug,
-            )
+            return self._members_redirect(request)
 
         try:
             settings = event.volunteer_voucher_settings
@@ -4432,11 +4549,7 @@ class BulkSendVouchersView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin,
 
         if not settings or not settings.enabled or not settings.voucher_tag:
             messages.error(request, _("Configure a voucher batch in settings first."))
-            return redirect(
-                "plugins:teamshifts:members",
-                organizer=request.organizer.slug,
-                event=event.slug,
-            )
+            return self._members_redirect(request)
 
         with scope(event=event):
             applications = list(
@@ -4495,8 +4608,4 @@ class BulkSendVouchersView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin,
         else:
             messages.warning(request, summary)
 
-        fallback_url = reverse(
-            "plugins:teamshifts:members",
-            kwargs={"organizer": request.organizer.slug, "event": event.slug},
-        )
-        return redirect(get_safe_next_url(request, fallback_url))
+        return self._members_redirect(request)

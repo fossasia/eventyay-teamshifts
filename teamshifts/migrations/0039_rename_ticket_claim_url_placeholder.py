@@ -55,7 +55,8 @@ def backwards(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("teamshifts", "0034_shift_reminders"),
+        ("teamshifts", "0038_self_signup_closes_at"),
+        ("teamshifts", "0038_update_stock_email_templates_terminology"),
     ]
 
     operations = [

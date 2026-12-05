@@ -7,6 +7,7 @@
     <link rel="stylesheet" type="text/css" href="{% static 'orga/css/question-toggles.css' %}">
     <link rel="stylesheet" type="text/css" href="{% static 'pretixcontrol/css/order-form-toggles.css' %}">
     <script defer src="{% static 'orga/js/questionToggles.js' %}"></script>
+    <script type="module" src="{% static 'teamshifts/cfm_application_form.js' %}"></script>
 {% endblock %}
 {% block title %}{{ cfm.title }} :: {{ request.event.name }}{% endblock %}
 {% block teamshifts_header %}
@@ -23,16 +24,18 @@
                 <table class="table table-sm cfp-option-table">
                     <thead>
                         <tr>
+                            <th class="teamshifts-dnd-column"><span class="sr-only">{% trans "Reorder" %}</span></th>
                             <th>{% trans "Field" %}</th>
                             <th class="text-center">{% trans "Active" %}</th>
                             <th class="text-center">{% trans "Required" %}</th>
                             <th class="action-col-2"></th>
                         </tr>
                     </thead>
-                    <tbody data-dnd-url="{% url 'plugins:teamshifts:question_reorder' organizer=request.organizer.slug event=request.event.slug %}">
+                    <tbody data-teamshifts-dnd-url="{% url 'plugins:teamshifts:question_reorder' organizer=request.organizer.slug event=request.event.slug %}">
                         {% for row in unified_rows %}
                             {% if row.kind == 'builtin' %}
                                 <tr data-dnd-id="{{ row.key }}">
+                                    <td class="teamshifts-dnd-column">{% include "teamshifts/_drag_handle.html" %}</td>
                                     <th>{{ row.label }}</th>
                                     {% if row.locked %}
                                         <td class="text-center">
@@ -71,11 +74,12 @@
                                             </div>
                                         </td>
                                     {% endif %}
-                                    <td class="text-right flip dnd-container"></td>
+                                    <td class="text-right flip"></td>
                                 </tr>
                             {% else %}
                                 {% with q=row.question %}
                                     <tr data-dnd-id="{{ q.pk }}">
+                                        <td class="teamshifts-dnd-column">{% include "teamshifts/_drag_handle.html" %}</td>
                                         <td>
                                             <a href="{% url 'plugins:teamshifts:question_edit' organizer=request.organizer.slug event=request.event.slug pk=q.pk %}">
                                                 <strong>{{ q.question }}</strong>
@@ -99,7 +103,7 @@
                                                 </select>
                                             </div>
                                         </td>
-                                        <td class="text-right flip dnd-container">
+                                        <td class="text-right flip">
                                             <a class="btn btn-sm btn-info"
                                                href="{% url 'plugins:teamshifts:question_edit' organizer=request.organizer.slug event=request.event.slug pk=q.pk %}"
                                                title="{% trans 'Edit' %}">

@@ -78,6 +78,7 @@ from .forms import (
     EmailComposeForm,
     EmailQueueEditForm,
     EmailTemplateForm,
+    MyShiftsFilterForm,
     SelfSignupCloseForm,
     ShiftForm,
     ShiftLocationForm,
@@ -100,6 +101,7 @@ from .models import (
     CallForTeamMembers,
     CertificateStatus,
     EmailTemplateRoles,
+    MemberCertificate,
     MemberVoucher,
     QuestionVariant,
     Shift,
@@ -4366,14 +4368,16 @@ class ShiftCheckOutView(LoginRequiredMixin, View):
         return JsonResponse({"status": "ok", "ended_at": assignment.ended_at.isoformat()})
 
 
-class MyShiftsGlobalView(LoginRequiredMixin, TemplateView):
+class MyShiftsGlobalView(LoginRequiredMixin, PaginationMixin, ListView):
     template_name = "teamshifts/my_shifts_global.html"
+    context_object_name = "assignments"
+    paginate_by = 25
 
-    def get_context_data(self, **kwargs):
-        from .forms import MyShiftsFilterForm
+    @cached_property
+    def filter_form(self):
+        return MyShiftsFilterForm(self.request.GET, user=self.request.user)
 
-        ctx = super().get_context_data(**kwargs)
-        filter_form = MyShiftsFilterForm(self.request.GET, user=self.request.user)
+    def get_queryset(self):
         with scopes_disabled():
             qs = (
                 ShiftAssignment.objects.filter(
@@ -4389,25 +4393,25 @@ class MyShiftsGlobalView(LoginRequiredMixin, TemplateView):
                     "role",
                     "assigned_by",
                 )
-                .order_by("shift__event__name", "shift__event_id", "shift__start_time")
+                .order_by("shift__event__name", "shift__event_id", "shift__start_time", "pk")
             )
 
-            if filter_form.is_valid():
-                event = filter_form.cleaned_data.get("event")
-                search = filter_form.cleaned_data.get("search")
+            if self.filter_form.is_valid():
+                event = self.filter_form.cleaned_data.get("event")
+                search = self.filter_form.cleaned_data.get("search")
                 if event:
                     qs = qs.filter(shift__event=event)
                 if search:
                     qs = qs.filter(shift__name__icontains=search)
 
-        assignments = list(qs)
-        ctx["assignments"] = assignments
-        ctx["filter_form"] = filter_form
+            return qs
 
-        event_ids = {assignment.shift.event_id for assignment in assignments}
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx["filter_form"] = self.filter_form
+
+        event_ids = {assignment.shift.event_id for assignment in ctx["assignments"]}
         with scopes_disabled():
-            from .models import MemberCertificate
-
             cert_event_ids = set(
                 MemberCertificate.objects.filter(
                     Q(notified_at__isnull=False) | Q(downloaded_at__isnull=False),

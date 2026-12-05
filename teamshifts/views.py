@@ -888,14 +888,49 @@ class QuestionReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
         if len(set(str(i) for i in normalised)) != len(normalised):
             return HttpResponse(status=400)
 
-        event = request.event
-        with scope(event=event):
+        expected_header = request.headers.get("X-Expected-Order")
+        expected_ids = None
+        if expected_header is not None:
             try:
-                cfm = event.call_for_team_members
-                cfm.field_order = normalised
-                cfm.save(update_fields=["field_order"])
-            except CallForTeamMembers.DoesNotExist:
-                pass
+                expected_ids = json.loads(expected_header)
+            except (json.JSONDecodeError, ValueError):
+                return HttpResponse(status=400)
+            if not isinstance(expected_ids, list) or any(
+                not isinstance(item, str) for item in expected_ids
+            ):
+                return HttpResponse(status=400)
+
+        event = request.event
+        with transaction.atomic():
+            event = Event.objects.select_for_update().get(pk=event.pk)
+            with scope(event=event):
+                try:
+                    cfm = event.call_for_team_members
+                    current_order = normalize_field_order(list(cfm.field_order))
+
+                    present_pks = {
+                        int(item) for item in current_order if not isinstance(item, str)
+                    }
+                    for question_pk in TeamApplicationQuestion.objects.filter(
+                        event=event
+                    ).order_by("pk").values_list("pk", flat=True):
+                        if question_pk not in present_pks:
+                            current_order.append(question_pk)
+
+                    current_order_ids = [str(item) for item in current_order]
+                    requested_order_ids = [str(item) for item in normalised]
+
+                    # A previous request may have committed even if its response was lost.
+                    if current_order_ids == requested_order_ids:
+                        return HttpResponse(status=204)
+
+                    if expected_ids is not None and current_order_ids != expected_ids:
+                        return HttpResponse(status=409)
+
+                    cfm.field_order = normalised
+                    cfm.save(update_fields=["field_order"])
+                except CallForTeamMembers.DoesNotExist:
+                    pass
 
         return HttpResponse(status=204)
 
@@ -1979,6 +2014,18 @@ class ShiftLocationReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMi
         except ValueError:
             return HttpResponseBadRequest("Invalid location ID.")
 
+        expected_header = request.headers.get("X-Expected-Order")
+        expected_ids = None
+        if expected_header is not None:
+            try:
+                expected_ids = json.loads(expected_header)
+            except (json.JSONDecodeError, ValueError):
+                return HttpResponseBadRequest("Invalid expected location order.")
+            if not isinstance(expected_ids, list) or any(
+                not isinstance(item, str) for item in expected_ids
+            ):
+                return HttpResponseBadRequest("Invalid expected location order.")
+
         with scope(event=request.event):
             with transaction.atomic():
                 event = Event.objects.select_for_update().get(pk=request.event.pk)
@@ -1990,8 +2037,23 @@ class ShiftLocationReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMi
                     )
                 }
 
+                current_ids = [
+                    str(pk)
+                    for pk in ShiftLocation.objects.filter(event=event)
+                    .order_by("position", "pk")
+                    .values_list("pk", flat=True)
+                ]
                 if len(location_ids) != len(set(location_ids)) or set(location_ids) != set(locations):
                     return HttpResponseBadRequest("Invalid location order.")
+
+                requested_ids = [str(pk) for pk in location_ids]
+
+                # A previous request may have committed even if its response was lost.
+                if current_ids == requested_ids:
+                    return HttpResponse(status=204)
+
+                if expected_ids is not None and expected_ids != current_ids:
+                    return HttpResponse(status=409)
 
                 reordered_locations = []
 

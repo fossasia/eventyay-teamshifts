@@ -1,8 +1,13 @@
+import { waitForPendingReorders } from "./dnd_sort.js";
+
 export function setupAjaxSorting(onUpdate) {
     let latestRequest = 0;
 
     async function updateList(url, pushHistory = false, fallback = () => window.location.reload()) {
         const requestId = ++latestRequest;
+        await waitForPendingReorders();
+        if (requestId !== latestRequest) return;
+
         const currentList = document.querySelector("[data-teamshifts-list]");
 
         if (currentList) {

@@ -6,19 +6,74 @@ function getIds(tbody) {
     return getRows(tbody).map((row) => row.dataset.dndId);
 }
 
-function restoreOrder(tbody, ids) {
-    const rows = new Map(getRows(tbody).map((row) => [row.dataset.dndId, row]));
-    ids.forEach((id) => {
-        const row = rows.get(id);
-        if (row) tbody.appendChild(row);
-    });
-}
-
 function gettext(message) {
     return typeof window.gettext === "function" ? window.gettext(message) : message;
 }
 
 let liveRegion;
+const pendingReorders = new Set();
+let navigationGuardsInstalled = false;
+let navigationPending = false;
+
+export async function waitForPendingReorders() {
+    while (pendingReorders.size) {
+        await Promise.all([...pendingReorders]);
+    }
+}
+
+function installNavigationGuards() {
+    if (navigationGuardsInstalled) return;
+    navigationGuardsInstalled = true;
+
+    document.addEventListener("click", (event) => {
+        if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.altKey
+        ) {
+            return;
+        }
+
+        const link = event.target.closest("a[href]");
+        if (
+            !link ||
+            link.hasAttribute("download") ||
+            (link.target && link.target !== "_self")
+        ) {
+            return;
+        }
+
+        const destination = new URL(link.href, window.location.href);
+        if (
+            destination.href === window.location.href ||
+            !pendingReorders.size
+        ) {
+            return;
+        }
+
+        event.preventDefault();
+        if (navigationPending) return;
+
+        navigationPending = true;
+        waitForPendingReorders()
+            .then(() => window.location.assign(destination.href))
+            .catch((error) => {
+                console.error("Waiting for TeamShifts reordering failed:", error);
+            })
+            .finally(() => {
+                navigationPending = false;
+            });
+    });
+
+    window.addEventListener("beforeunload", (event) => {
+        if (!pendingReorders.size) return;
+        event.preventDefault();
+        event.returnValue = "";
+    });
+}
 
 function announce(message) {
     if (!liveRegion) {
@@ -31,10 +86,12 @@ function announce(message) {
     liveRegion.textContent = message;
 }
 
-async function saveOrder(tbody, originalOrder, movedRow = null) {
+async function performSaveOrder(tbody, originalOrder, movedRow) {
     const ids = getIds(tbody);
-    if (ids.length === originalOrder.length &&
-        ids.every((id, index) => id === originalOrder[index])) {
+    if (
+        ids.length === originalOrder.length &&
+        ids.every((id, index) => id === originalOrder[index])
+    ) {
         return;
     }
 
@@ -44,18 +101,39 @@ async function saveOrder(tbody, originalOrder, movedRow = null) {
     });
 
     try {
-        const response = await fetch(tbody.dataset.teamshiftsDndUrl, {
+        const options = {
             method: "POST",
             credentials: "same-origin",
             headers: {
                 "Content-Type": "application/json",
                 "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]")?.value || "",
+                "X-Expected-Order": JSON.stringify(originalOrder),
             },
+            // Keep the existing reorder request body unchanged.
             body: JSON.stringify({ ids }),
-        });
+        };
 
+        let response;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                response = await fetch(tbody.dataset.teamshiftsDndUrl, options);
+                break;
+            } catch (error) {
+                if (attempt === 1) throw error;
+                console.warn("TeamShifts reorder request failed; retrying once:", error);
+            }
+        }
+
+        // A stale snapshot or server error needs server reconciliation.
         if (!response.ok) {
-            throw new Error(`Reordering failed: ${response.status}`);
+            window.location.reload();
+            return;
+        }
+
+        // The list may have been replaced while this request was in flight.
+        if (!tbody.isConnected) {
+            window.location.reload();
+            return;
         }
 
         if (movedRow) {
@@ -63,9 +141,9 @@ async function saveOrder(tbody, originalOrder, movedRow = null) {
             announce(`${gettext("Item moved to position")} ${position}.`);
         }
     } catch (error) {
-        console.error("TeamShifts reordering failed:", error);
-        restoreOrder(tbody, originalOrder);
-        announce(gettext("Unable to save the new order. Please try again."));
+        console.error("TeamShifts reordering outcome is unknown:", error);
+        // The server may have committed the POST despite the lost response.
+        window.location.reload();
     } finally {
         delete tbody.dataset.saving;
         tbody.querySelectorAll(".teamshifts-dnd-handle").forEach((handle) => {
@@ -74,7 +152,19 @@ async function saveOrder(tbody, originalOrder, movedRow = null) {
     }
 }
 
+function saveOrder(tbody, originalOrder, movedRow = null) {
+    const request = performSaveOrder(tbody, originalOrder, movedRow);
+    pendingReorders.add(request);
+    request.then(
+        () => pendingReorders.delete(request),
+        () => pendingReorders.delete(request),
+    );
+    return request;
+}
+
 export function setupTeamShiftsDragSort(root = document) {
+    installNavigationGuards();
+
     if (!window.Sortable) {
         console.error("SortableJS is not available.");
         return;
@@ -97,10 +187,10 @@ export function setupTeamShiftsDragSort(root = document) {
                 tbody.dataset.originalOrder = JSON.stringify(getIds(tbody));
             },
 
-            onEnd() {
+            onEnd(event) {
                 const originalOrder = JSON.parse(tbody.dataset.originalOrder || "[]");
                 delete tbody.dataset.originalOrder;
-                saveOrder(tbody, originalOrder);
+                saveOrder(tbody, originalOrder, event.item);
             },
         });
 
@@ -119,6 +209,7 @@ export function setupTeamShiftsDragSort(root = document) {
 
             event.preventDefault();
             const originalOrder = getIds(tbody);
+            const ownedFocus = document.activeElement === handle;
 
             if (event.key === "ArrowUp") {
                 tbody.insertBefore(row, adjacent);
@@ -126,7 +217,15 @@ export function setupTeamShiftsDragSort(root = document) {
                 tbody.insertBefore(adjacent, row);
             }
 
-            saveOrder(tbody, originalOrder, row).then(() => handle.focus());
+            saveOrder(tbody, originalOrder, row).then(() => {
+                // Do not steal focus if the user moved to another control.
+                if (
+                    ownedFocus &&
+                    (document.activeElement === document.body || document.activeElement === handle)
+                ) {
+                    handle.focus();
+                }
+            });
         });
     });
 }

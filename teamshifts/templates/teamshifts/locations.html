@@ -86,6 +86,9 @@
       <table class='table table-hover table-quotas'>
         <thead>
           <tr>
+            {% if current_ordering == "position" and not request.GET.q and not request.GET.search and not request.GET.status and not request.GET.filter %}
+              <th class='teamshifts-dnd-column'><span class='sr-only'>{% trans "Reorder" %}</span></th>
+            {% endif %}
             {% trans "Name" as location_name_label %}
             <th aria-sort="{% if current_ordering == 'name' %}ascending{% elif current_ordering == '-name' %}descending{% else %}none{% endif %}">{% include "teamshifts/_sort_header.html" with label=location_name_label field="name" current_ordering=current_ordering %}</th>
             {% trans "Source" as source_label %}
@@ -94,9 +97,12 @@
             <th class='text-right'>{% trans "Actions" %}</th>
           </tr>
         </thead>
-        <tbody{% if current_ordering == "position" and not request.GET.q and not request.GET.search and not request.GET.status and not request.GET.filter %} data-dnd-url='{% url "plugins:teamshifts:location_reorder" organizer=request.organizer.slug event=request.event.slug %}'{% endif %}>
+        <tbody{% if current_ordering == "position" and not request.GET.q and not request.GET.search and not request.GET.status and not request.GET.filter %} data-teamshifts-dnd-url='{% url "plugins:teamshifts:location_reorder" organizer=request.organizer.slug event=request.event.slug %}'{% endif %}>
           {% for location in locations %}
             <tr data-dnd-id='{{ location.pk }}'>
+              {% if current_ordering == "position" and not request.GET.q and not request.GET.search and not request.GET.status and not request.GET.filter %}
+                <td class='teamshifts-dnd-column'>{% include "teamshifts/_drag_handle.html" %}</td>
+              {% endif %}
               <td>
                 <strong>
                   {% if location.is_from_talks and location.linked_room %}
@@ -125,7 +131,7 @@
                 {% endif %}
               </td>
               <td class='text-muted'>{% if location.description %}{{ location.description|rich_text }}{% else %}—{% endif %}</td>
-              <td class='text-right flip dnd-container'>
+              <td class='text-right flip'>
                 {% if location.is_from_talks %}
                   <span class='text-muted' title='{% trans "This room is managed in the Talks schedule settings." %}'>
                     <i class='fa fa-lock'></i> {% trans "Read-only" %}

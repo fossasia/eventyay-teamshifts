@@ -1,0 +1,16 @@
+{% load i18n %}
+<button type="button"
+        class="teamshifts-dnd-handle"
+        aria-label="{% trans 'Reorder this item' %}"
+        aria-keyshortcuts="ArrowUp ArrowDown"
+        title="{% trans 'Drag to reorder, or use the up and down arrow keys.' %}"
+        {% if disabled %}disabled aria-disabled="true"{% endif %}>
+    <svg viewBox="0 0 18 18" aria-hidden="true" focusable="false">
+        <circle cx="5" cy="4" r="1.4"></circle>
+        <circle cx="13" cy="4" r="1.4"></circle>
+        <circle cx="5" cy="9" r="1.4"></circle>
+        <circle cx="13" cy="9" r="1.4"></circle>
+        <circle cx="5" cy="14" r="1.4"></circle>
+        <circle cx="13" cy="14" r="1.4"></circle>
+    </svg>
+</button>

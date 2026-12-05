@@ -688,3 +688,63 @@ label .optional {
 .ts-wrap-cell {
     overflow-wrap: anywhere;
 }
+
+
+/* Drag sorting: dedicated handle column and Rooms & Stages-style feedback. */
+.teamshifts-dnd-column {
+    width: 32px;
+    min-width: 32px;
+    text-align: center;
+    padding-left: 6px !important;
+    padding-right: 4px !important;
+}
+
+.teamshifts-dnd-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #777;
+    cursor: row-resize;
+    vertical-align: middle;
+}
+
+.teamshifts-dnd-handle svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+}
+
+.teamshifts-dnd-handle:hover {
+    color: #333;
+}
+
+.teamshifts-dnd-handle:focus-visible {
+    outline: 2px solid #337ab7;
+    outline-offset: 2px;
+}
+
+.teamshifts-dnd-handle:disabled {
+    color: #bbb;
+    cursor: not-allowed;
+}
+
+.teamshifts-sortable-ghost {
+    background: #f5f5f5;
+    opacity: 0.45;
+}
+
+.teamshifts-sortable-drag {
+    background: #fff;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+    cursor: grabbing;
+    z-index: 9999;
+}
+
+tbody[data-saving="true"] .teamshifts-dnd-handle {
+    cursor: wait;
+}

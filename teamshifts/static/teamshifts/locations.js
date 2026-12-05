@@ -1,11 +1,13 @@
 import { setupAjaxSorting } from "./list_sorting.js";
+import { setupTeamShiftsDragSort } from "./dnd_sort.js";
 
 function gettext(msgid) {
     return typeof window.gettext === "function" ? window.gettext(msgid) : msgid;
 }
 
-setupAjaxSorting(() => {});
-document.addEventListener("DOMContentLoaded", () => {
+setupAjaxSorting(() => setupTeamShiftsDragSort(document));
+function initializeLocationsPage() {
+    setupTeamShiftsDragSort(document);
     const selectAll = document.getElementById("select-all-rooms");
     if (!selectAll) return;
 
@@ -42,4 +44,10 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     refreshSelectedCount();
-});
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initializeLocationsPage, { once: true });
+} else {
+    initializeLocationsPage();
+}

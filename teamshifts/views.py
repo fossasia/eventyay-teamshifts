@@ -1433,14 +1433,34 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
             initial["message"] = draft.message
             self._restore_draft_recipients(draft, initial)
             initial["send_after"] = draft.send_after
+            if draft.mail_type == "specific_people" or draft.individual_recipients:
+                with scope(event=self.request.event):
+                    initial["individual_volunteers"] = list(draft.recipients.filter(user__isnull=False).values_list("user_id", flat=True))
+                    initial["status"] = ApplicationStatus.ACCEPTED
+            else:
+                initial["status"] = draft.recipient_group or draft.status_filter or ""
             return initial
+        member_ids = self.request.GET.getlist("member_ids")
+        if member_ids:
+            with scope(event=self.request.event):
+                user_ids = TeamMemberApplication.objects.filter(pk__in=member_ids).values_list("user_id", flat=True)
+
+            initial["individual_volunteers"] = list(user_ids)
         copy_pk = self.request.GET.get("copy")
         if copy_pk and copy_pk.isdigit():
             with scope(event=self.request.event):
                 try:
-                    source = TeamShiftsEmailQueue.objects.get(pk=int(copy_pk), event=self.request.event, mail_type="")
+                    source = TeamShiftsEmailQueue.objects.get(
+                        pk=int(copy_pk),
+                        event=self.request.event,
+                        mail_type__in=["", "specific_people"],
+                    )
                 except TeamShiftsEmailQueue.DoesNotExist:
                     return initial
+
+                if source.mail_type == "specific_people":
+                    initial["individual_volunteers"] = list(source.recipients.filter(user__isnull=False).values_list("user_id", flat=True))
+
             initial["subject"] = source.subject
             initial["message"] = source.message
             # A copy starts from the "Send to" dropdown; only reopening a draft restores hand-picked people.
@@ -1462,7 +1482,12 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx["preview_recipients"] = getattr(self, "_preview_recipients", None)
-        ctx["can_view_email"] = can_view_email_addresses(self.request.user, self.request.organizer, self.request.event, request=self.request)
+        ctx["can_view_email"] = can_view_email_addresses(
+            self.request.user,
+            self.request.organizer,
+            self.request.event,
+            request=self.request,
+        )
         ctx["draft"] = self.get_draft()
         with scope(event=self.request.event):
             ctx["custom_templates"] = list(TeamShiftsCustomEmailTemplate.objects.filter(event=self.request.event))
@@ -1489,10 +1514,17 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
             volunteer_ids = [pk for pk in map(valid_user_pk, posted_volunteers) if pk is not None]
             if status not in dict(EmailComposeForm(event=event, initial=self.get_initial()).fields["status"].choices):
                 status = ApplicationStatus.ACCEPTED
-            status_filter, recipient_group = split_send_to(status)
+
+            status_filter, recipient_group = ("", "") if volunteer_ids else split_send_to(status)
+
             # An unusable explicit selection must never fall back to the (broader) "Send to" choice.
             if volunteer_ids or not posted_volunteers:
-                recipients = get_recipients(event, status=status_filter, group=recipient_group, user_ids=volunteer_ids)
+                recipients = get_recipients(
+                    event,
+                    status=status_filter,
+                    group=recipient_group,
+                    user_ids=volunteer_ids,
+                )
             else:
                 recipients = []
             self._preview_recipients = recipients
@@ -1508,6 +1540,7 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
                     "subject": subject_i18n,
                     "message": message_i18n,
                     "send_after": request.POST.get("send_after", ""),
+                    "submission_key": request.POST.get("submission_key"),
                 },
             )
             return self.render_to_response(self.get_context_data(form=form))
@@ -1516,11 +1549,18 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
     def form_valid(self, form):
         event = self.request.event
         people = list(form.cleaned_data.get("individual_volunteers") or [])
-        status, recipient_group = ("", "") if people else split_send_to(form.cleaned_data.get("status") or "")
+        volunteer_ids = [volunteer.pk for volunteer in people]
+
+        status, recipient_group = ("", "") if volunteer_ids else split_send_to(form.cleaned_data.get("status") or "")
         send_after = form.cleaned_data.get("send_after")
 
-        recipients = people or get_recipients(event, status=status, group=recipient_group)
+        if volunteer_ids:
+            recipients = get_recipients(event, status="", user_ids=volunteer_ids)
+        else:
+            recipients = get_recipients(event, status=status, group=recipient_group)
 
+        recipients = [user for user in recipients if user.email and user.email.strip()]
+        send_after = form.cleaned_data.get("send_after")
         action = self.request.POST.get("action")
         if action == "preview":
             self._preview_recipients = recipients
@@ -1545,6 +1585,7 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
             "send_after": send_after,
             "is_draft": is_draft,
             "dispatch": action not in ("draft", "outbox"),
+            "mail_type": "specific_people" if volunteer_ids else "",
         }
         if draft is not None:
             try:
@@ -1552,7 +1593,20 @@ class EmailComposeView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
             except DraftNoLongerEditable:
                 return self._stale_draft_response()
         else:
-            queue_email(event=event, user=self.request.user, **fields)
+            queue = queue_email(
+                event=event,
+                user=self.request.user,
+                submission_key=form.cleaned_data["submission_key"],
+                **fields,
+            )
+
+        if draft is None and queue.sent_at:
+            messages.info(self.request, _("This email submission has already been processed."))
+            return redirect(
+                "plugins:teamshifts:email_sent",
+                organizer=self.request.organizer.slug,
+                event=event.slug,
+            )
 
         if is_draft:
             messages.success(self.request, _("Draft saved. It will not be sent until you move it to the outbox."))
@@ -2859,6 +2913,13 @@ class MembersListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, Memb
         ctx["certificate_status_choices"] = CertificateStatus.choices
 
         ctx["can_view_email"] = can_view_email_addresses(self.request.user, self.request.organizer, self.request.event, request=self.request)
+        ctx["can_send_emails"] = has_teamshifts_permission(
+            self.request.user,
+            self.request.organizer,
+            self.request.event,
+            "can_teamshifts_send_emails",
+            request=self.request,
+        )
         ctx["can_add_member"] = has_teamshifts_permission(
             self.request.user,
             self.request.organizer,

@@ -1,7 +1,14 @@
+import datetime as dt
+from urllib.parse import urlencode, urlparse, urlunparse
+
 from django_scopes import scopes_disabled
+from eventyay.agenda.views.utils import build_google_calendar_url
 
 from ..models import ShiftAssignment, ShiftCalendarToken
 from .members import removed_event_ids
+
+GOOGLE_CALENDAR_DATE_FORMAT = "%Y%m%dT%H%M%SZ"
+GOOGLE_CALENDAR_SUBSCRIPTION_URL = "https://calendar.google.com/calendar/r"
 
 
 def get_member_assignments(user, event_id=None):
@@ -34,3 +41,21 @@ def get_or_create_calendar_token(user):
 def get_calendar_token_user(token_value):
     token = ShiftCalendarToken.objects.select_related("user").filter(token=token_value).first()
     return token.user if token else None
+
+
+def build_assignment_google_calendar_url(assignment):
+    shift = assignment.shift
+    start = shift.start_time.astimezone(dt.UTC).strftime(GOOGLE_CALENDAR_DATE_FORMAT)
+    end = shift.end_time.astimezone(dt.UTC).strftime(GOOGLE_CALENDAR_DATE_FORMAT)
+    return build_google_calendar_url(
+        assignment.calendar_summary,
+        f"{start}/{end}",
+        assignment.calendar_location,
+        assignment.calendar_description,
+    )
+
+
+def build_google_calendar_subscription_url(ics_url):
+    # As in core, subscribe over http: Google Calendar often fails to add https feeds.
+    feed_url = urlunparse(("http",) + urlparse(ics_url)[1:])
+    return f"{GOOGLE_CALENDAR_SUBSCRIPTION_URL}?{urlencode({'cid': feed_url})}"

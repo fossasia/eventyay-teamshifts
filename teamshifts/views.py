@@ -126,7 +126,13 @@ from .permissions import (
     has_any_teamshifts_permission,
     has_teamshifts_permission,
 )
-from .services.calendar import get_calendar_token_user, get_member_assignments, get_or_create_calendar_token
+from .services.calendar import (
+    build_assignment_google_calendar_url,
+    build_google_calendar_subscription_url,
+    get_calendar_token_user,
+    get_member_assignments,
+    get_or_create_calendar_token,
+)
 from .services.certificates import maybe_auto_issue_certificate, send_selected_certificates_task
 from .services.checkin import evaluate_shift_certificate, stamp_shift_end
 from .services.email import (
@@ -4438,11 +4444,16 @@ class MyShiftsGlobalView(LoginRequiredMixin, TemplateView):
         token = get_or_create_calendar_token(self.request.user)
         ctx["calendar_links"] = _my_shifts_calendar_links(token.token)
         ctx["event_calendar_links"] = {event_id: _my_shifts_calendar_links(token.token, event_id) for event_id in event_ids}
+        ctx["shift_google_calendar_links"] = {
+            assignment.shift_id: reverse("plugins:teamshifts:my_shifts_calendar_google") + _my_shifts_calendar_query(shift_id=assignment.shift_id)
+            for assignment in assignments
+        }
         return ctx
 
 
-def _my_shifts_calendar_query(event_id):
-    return f"?{urlencode({'event': event_id})}" if event_id is not None else ""
+def _my_shifts_calendar_query(event_id=None, shift_id=None):
+    params = {key: value for key, value in (("event", event_id), ("shift", shift_id)) if value is not None}
+    return f"?{urlencode(params)}" if params else ""
 
 
 def _my_shifts_ics_url(token, event_id=None):
@@ -4503,16 +4514,42 @@ class MyShiftsCalendarFeedView(View):
         return _my_shifts_calendar_response(request, user, _get_calendar_event_id(request))
 
 
+def _get_google_calendar_assignment(request, event_id):
+    """Pick the single shift a Google Calendar link should pre-fill, as core does for a speaker's talks.
+
+    A ``shift`` parameter names one of the member's shifts; otherwise a member with exactly one shift in
+    the requested scope gets that shift. Google can only pre-fill one event, so ``None`` means subscribe.
+    """
+    raw = request.GET.get("shift")
+    with scopes_disabled():
+        assignments = get_member_assignments(request.user, event_id)
+        if raw is not None:
+            if not (raw.isascii() and raw.isdigit()):
+                raise Http404
+            assignment = assignments.filter(shift_id=raw).first()
+            if assignment is None:
+                raise Http404
+            return assignment
+        candidates = list(assignments[:2])
+    return candidates[0] if len(candidates) == 1 else None
+
+
 class MyShiftsCalendarRedirectView(LoginRequiredMixin, View):
     def get(self, request):
         url_name = request.resolver_match.url_name if request.resolver_match else ""
         is_google = url_name == "my_shifts_calendar_google"
-        token = get_or_create_calendar_token(request.user)
-        ics_url = _my_shifts_ics_url(token.token, _get_calendar_event_id(request))
+        event_id = _get_calendar_event_id(request)
 
         if is_google:
-            google_url = f"https://calendar.google.com/calendar/r?{urlencode({'cid': ics_url})}"
-            return HttpResponseRedirect(google_url)
+            assignment = _get_google_calendar_assignment(request, event_id)
+            if assignment is not None:
+                return HttpResponseRedirect(build_assignment_google_calendar_url(assignment))
+
+        token = get_or_create_calendar_token(request.user)
+        ics_url = _my_shifts_ics_url(token.token, event_id)
+
+        if is_google:
+            return HttpResponseRedirect(build_google_calendar_subscription_url(ics_url))
 
         response = HttpResponse(status=302)
         response["Location"] = _to_webcal_url(ics_url)

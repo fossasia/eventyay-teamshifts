@@ -263,6 +263,22 @@ label .optional {
   display: inline-block;
 }
 
+/* The calendar dropdown must overflow the table, so the table is not wrapped in .table-responsive
+   (its overflow clips the menu); the events-table card layout handles narrow screens instead. */
+.my-shifts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+@media (min-width: 992px) {
+  .my-shifts-actions {
+    flex-wrap: nowrap;
+  }
+}
+
 
 .richtext-preview,
 .mail-preview {

@@ -475,7 +475,7 @@ def reverse_migrate_stock_templates(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("teamshifts", "0037_teamshiftsemailqueue_recipient_group"),
+        ("teamshifts", "0038_self_signup_closes_at"),
     ]
 
     operations = [

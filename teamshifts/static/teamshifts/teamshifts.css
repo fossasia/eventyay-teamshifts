@@ -703,29 +703,37 @@ label .optional {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
+    padding: 2px;
     border: 0;
+    border-radius: 4px;
     background: transparent;
     color: #777;
-    cursor: row-resize;
     vertical-align: middle;
+    user-select: none;
+    touch-action: none;
+    cursor: row-resize;
+    line-height: 1;
 }
 
 .teamshifts-dnd-handle svg {
-    width: 18px;
-    height: 18px;
+    display: block;
+    width: 24px;
+    height: 24px;
     fill: currentColor;
 }
 
-.teamshifts-dnd-handle:hover {
+.teamshifts-dnd-handle:hover,
+.teamshifts-dnd-handle:focus-visible {
     color: #333;
 }
 
 .teamshifts-dnd-handle:focus-visible {
     outline: 2px solid #337ab7;
     outline-offset: 2px;
+}
+
+.teamshifts-dnd-handle:active {
+    cursor: grabbing;
 }
 
 .teamshifts-dnd-handle:disabled {

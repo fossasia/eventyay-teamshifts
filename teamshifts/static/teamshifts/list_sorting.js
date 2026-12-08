@@ -1,13 +1,10 @@
-import { waitForPendingReorders } from "./dnd_sort.js";
+import { getReorderVersion, waitForPendingReorders } from "./dnd_sort.js";
 
 export function setupAjaxSorting(onUpdate) {
     let latestRequest = 0;
 
     async function updateList(url, pushHistory = false, fallback = () => window.location.reload()) {
         const requestId = ++latestRequest;
-        await waitForPendingReorders();
-        if (requestId !== latestRequest) return;
-
         const currentList = document.querySelector("[data-teamshifts-list]");
 
         if (currentList) {
@@ -16,18 +13,32 @@ export function setupAjaxSorting(onUpdate) {
         }
 
         try {
-            const response = await fetch(url, {
-                headers: {
-                    "X-Requested-With": "XMLHttpRequest",
-                },
-                credentials: "same-origin",
-            });
-
+            await waitForPendingReorders();
             if (requestId !== latestRequest) return;
-            if (!response.ok) throw new Error("Unable to update the list");
 
-            const html = await response.text();
-            if (requestId !== latestRequest) return;
+            let html;
+
+            while (true) {
+                const reorderVersion = getReorderVersion();
+
+                const response = await fetch(url, {
+                    headers: {
+                        "X-Requested-With": "XMLHttpRequest",
+                    },
+                    credentials: "same-origin",
+                });
+
+                if (requestId !== latestRequest) return;
+                if (!response.ok) throw new Error("Unable to update the list");
+
+                html = await response.text();
+                if (requestId !== latestRequest) return;
+
+                await waitForPendingReorders();
+                if (requestId !== latestRequest) return;
+
+                if (reorderVersion === getReorderVersion()) break;
+            }
 
             const parsed = new DOMParser().parseFromString(html, "text/html");
             const updatedList = parsed.querySelector("[data-teamshifts-list]");

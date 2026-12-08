@@ -99,7 +99,7 @@
         </thead>
         <tbody{% if current_ordering == "position" and not request.GET.q and not request.GET.search and not request.GET.status and not request.GET.filter %} data-teamshifts-dnd-url='{% url "plugins:teamshifts:location_reorder" organizer=request.organizer.slug event=request.event.slug %}'{% endif %}>
           {% for location in locations %}
-            <tr data-dnd-id='{{ location.pk }}'>
+            <tr data-dnd-id='{{ location.pk }}' draggable="false">
               {% if current_ordering == "position" and not request.GET.q and not request.GET.search and not request.GET.status and not request.GET.filter %}
                 <td class='teamshifts-dnd-column'>{% include "teamshifts/_drag_handle.html" %}</td>
               {% endif %}

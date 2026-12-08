@@ -1,4 +1,7 @@
 from django.contrib import admin
+from django.db import transaction
+from django_scopes import scopes_disabled
+from eventyay.base.models import Event
 
 from .models import (
     CallForTeamMembers,
@@ -75,6 +78,36 @@ class TeamApplicationQuestionAdmin(admin.ModelAdmin):
     list_filter = ("variant", "required", "active", "event__organizer")
     search_fields = ("event__slug",)
     ordering = ("event", "pk")
+
+    def _remove_questions_from_order(self, event_id, question_ids):
+        try:
+            cfm = CallForTeamMembers.objects.get(event_id=event_id)
+        except CallForTeamMembers.DoesNotExist:
+            return
+
+        deleted_ids = question_ids | {str(pk) for pk in question_ids}
+        cfm.field_order = [item for item in cfm.field_order if item not in deleted_ids]
+        cfm.save(update_fields=["field_order"])
+
+    def delete_model(self, request, obj):
+        with transaction.atomic(), scopes_disabled():
+            Event.objects.select_for_update().get(pk=obj.event_id)
+            self._remove_questions_from_order(obj.event_id, {obj.pk})
+            super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        with scopes_disabled():
+            questions_by_event = {}
+            for event_id, question_id in queryset.values_list("event_id", "pk"):
+                questions_by_event.setdefault(event_id, set()).add(question_id)
+
+            with transaction.atomic():
+                list(Event.objects.select_for_update().filter(pk__in=questions_by_event).order_by("pk"))
+
+                for event_id, question_ids in questions_by_event.items():
+                    self._remove_questions_from_order(event_id, question_ids)
+
+                super().delete_queryset(request, queryset)
 
 
 @admin.register(TeamApplicationAnswer)

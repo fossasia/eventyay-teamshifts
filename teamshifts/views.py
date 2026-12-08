@@ -851,19 +851,33 @@ class QuestionDeleteView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, V
 
     def post(self, request, *args, **kwargs):
         event = request.event
-        with scope(event=event):
-            question = get_object_or_404(TeamApplicationQuestion, pk=kwargs["pk"], event=event)
-            label = str(question.question)
-            pk = question.pk
-            question.delete()
-            try:
-                cfm = event.call_for_team_members
-                cfm.field_order = [item for item in cfm.field_order if item != pk]
-                cfm.save(update_fields=["field_order"])
-            except CallForTeamMembers.DoesNotExist:
-                pass
+
+        with transaction.atomic():
+            event = Event.objects.select_for_update().get(pk=event.pk)
+
+            with scope(event=event):
+                question = get_object_or_404(
+                    TeamApplicationQuestion,
+                    pk=kwargs["pk"],
+                    event=event,
+                )
+                label = str(question.question)
+                pk = question.pk
+                question.delete()
+
+                try:
+                    cfm = event.call_for_team_members
+                    cfm.field_order = [item for item in cfm.field_order if item != pk and item != str(pk)]
+                    cfm.save(update_fields=["field_order"])
+                except CallForTeamMembers.DoesNotExist:
+                    pass
+
         messages.success(request, _("Question '%s' deleted.") % label)
-        return redirect("plugins:teamshifts:cfm_application_form", organizer=request.organizer.slug, event=event.slug)
+        return redirect(
+            "plugins:teamshifts:cfm_application_form",
+            organizer=request.organizer.slug,
+            event=event.slug,
+        )
 
 
 class QuestionReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, View):
@@ -872,16 +886,31 @@ class QuestionReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
     def post(self, request, *args, **kwargs):
         try:
             data = json.loads(request.body.decode("utf-8"))
-            raw_ids = data.get("ids", [])
         except (json.JSONDecodeError, ValueError, AttributeError):
+            return HttpResponse(status=400)
+
+        if not isinstance(data, dict):
+            return HttpResponse(status=400)
+
+        raw_ids = data.get("ids")
+        if not isinstance(raw_ids, list):
             return HttpResponse(status=400)
 
         normalised = []
         for item in raw_ids:
             if isinstance(item, str) and item in CFM_BUILTIN_FIELD_KEYS:
                 normalised.append(item)
-            elif isinstance(item, int) or (isinstance(item, str) and item.isdigit()):
-                normalised.append(int(item))
+            elif isinstance(item, int) and not isinstance(item, bool) and item > 0:
+                normalised.append(item)
+            elif isinstance(item, str) and item.isascii() and item.isdigit():
+                try:
+                    question_pk = int(item)
+                except ValueError:
+                    return HttpResponse(status=400)
+
+                if question_pk <= 0:
+                    return HttpResponse(status=400)
+                normalised.append(question_pk)
             else:
                 return HttpResponse(status=400)
 
@@ -906,16 +935,37 @@ class QuestionReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
             with scope(event=event):
                 try:
                     cfm = event.call_for_team_members
-                    current_order = normalize_field_order(list(cfm.field_order))
+                    question_pks = list(
+                        TeamApplicationQuestion.objects.filter(event=event)
+                        .order_by("pk")
+                        .values_list("pk", flat=True)
+                    )
+                    live_question_pks = set(question_pks)
+
+                    requested_question_pks = {item for item in normalised if not isinstance(item, str)}
+                    if not requested_question_pks.issubset(live_question_pks):
+                        return HttpResponse(status=400)
+
+                    stored_order = list(cfm.field_order)
+                    normalized_order = normalize_field_order(stored_order)
+                    current_order = []
+
+                    for item in normalized_order:
+                        if isinstance(item, str):
+                            current_order.append(item)
+                        elif isinstance(item, int) and not isinstance(item, bool) and item in live_question_pks:
+                            current_order.append(item)
 
                     present_pks = {
-                        int(item) for item in current_order if not isinstance(item, str)
+                        item for item in current_order
+                        if isinstance(item, int) and not isinstance(item, bool)
                     }
-                    for question_pk in TeamApplicationQuestion.objects.filter(
-                        event=event
-                    ).order_by("pk").values_list("pk", flat=True):
-                        if question_pk not in present_pks:
-                            current_order.append(question_pk)
+                    current_order.extend(question_pk for question_pk in question_pks if question_pk not in present_pks)
+
+                    # Persist stale-ID cleanup even when this request is idempotent.
+                    if current_order != stored_order:
+                        cfm.field_order = current_order
+                        cfm.save(update_fields=["field_order"])
 
                     current_order_ids = [str(item) for item in current_order]
                     requested_order_ids = [str(item) for item in normalised]

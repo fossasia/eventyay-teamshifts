@@ -34,7 +34,7 @@
                     <tbody data-teamshifts-dnd-url="{% url 'plugins:teamshifts:question_reorder' organizer=request.organizer.slug event=request.event.slug %}">
                         {% for row in unified_rows %}
                             {% if row.kind == 'builtin' %}
-                                <tr data-dnd-id="{{ row.key }}">
+                                <tr data-dnd-id="{{ row.key }}" draggable="false">
                                     <td class="teamshifts-dnd-column">{% include "teamshifts/_drag_handle.html" %}</td>
                                     <th>{{ row.label }}</th>
                                     {% if row.locked %}
@@ -78,7 +78,7 @@
                                 </tr>
                             {% else %}
                                 {% with q=row.question %}
-                                    <tr data-dnd-id="{{ q.pk }}">
+                                    <tr data-dnd-id="{{ q.pk }}" draggable="false">
                                         <td class="teamshifts-dnd-column">{% include "teamshifts/_drag_handle.html" %}</td>
                                         <td>
                                             <a href="{% url 'plugins:teamshifts:question_edit' organizer=request.organizer.slug event=request.event.slug pk=q.pk %}">

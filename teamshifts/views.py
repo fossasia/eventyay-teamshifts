@@ -924,9 +924,7 @@ class QuestionReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
                 expected_ids = json.loads(expected_header)
             except (json.JSONDecodeError, ValueError):
                 return HttpResponse(status=400)
-            if not isinstance(expected_ids, list) or any(
-                not isinstance(item, str) for item in expected_ids
-            ):
+            if not isinstance(expected_ids, list) or any(not isinstance(item, str) for item in expected_ids):
                 return HttpResponse(status=400)
 
         event = request.event
@@ -935,11 +933,7 @@ class QuestionReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
             with scope(event=event):
                 try:
                     cfm = event.call_for_team_members
-                    question_pks = list(
-                        TeamApplicationQuestion.objects.filter(event=event)
-                        .order_by("pk")
-                        .values_list("pk", flat=True)
-                    )
+                    question_pks = list(TeamApplicationQuestion.objects.filter(event=event).order_by("pk").values_list("pk", flat=True))
                     live_question_pks = set(question_pks)
 
                     requested_question_pks = {item for item in normalised if not isinstance(item, str)}
@@ -956,10 +950,7 @@ class QuestionReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
                         elif isinstance(item, int) and not isinstance(item, bool) and item in live_question_pks:
                             current_order.append(item)
 
-                    present_pks = {
-                        item for item in current_order
-                        if isinstance(item, int) and not isinstance(item, bool)
-                    }
+                    present_pks = {item for item in current_order if isinstance(item, int) and not isinstance(item, bool)}
                     current_order.extend(question_pk for question_pk in question_pks if question_pk not in present_pks)
 
                     # Persist stale-ID cleanup even when this request is idempotent.
@@ -2071,9 +2062,7 @@ class ShiftLocationReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMi
                 expected_ids = json.loads(expected_header)
             except (json.JSONDecodeError, ValueError):
                 return HttpResponseBadRequest("Invalid expected location order.")
-            if not isinstance(expected_ids, list) or any(
-                not isinstance(item, str) for item in expected_ids
-            ):
+            if not isinstance(expected_ids, list) or any(not isinstance(item, str) for item in expected_ids):
                 return HttpResponseBadRequest("Invalid expected location order.")
 
         with scope(event=request.event):
@@ -2087,12 +2076,7 @@ class ShiftLocationReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMi
                     )
                 }
 
-                current_ids = [
-                    str(pk)
-                    for pk in ShiftLocation.objects.filter(event=event)
-                    .order_by("position", "pk")
-                    .values_list("pk", flat=True)
-                ]
+                current_ids = [str(pk) for pk in ShiftLocation.objects.filter(event=event).order_by("position", "pk").values_list("pk", flat=True)]
                 if len(location_ids) != len(set(location_ids)) or set(location_ids) != set(locations):
                     return HttpResponseBadRequest("Invalid location order.")
 

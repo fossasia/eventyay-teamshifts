@@ -6,7 +6,7 @@ import {
 
 setupTeamShiftsDragSort(document);
 
-const form = document.querySelector("form");
+const form = document.getElementById("teamshifts-cfm-settings-form");
 if (form) {
     let waitingForReorder = false;
     let resubmitting = false;

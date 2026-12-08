@@ -15,7 +15,7 @@
 {% endblock %}
 
 {% block teamshifts_content %}
-    <form action="" method="post" class="form-horizontal">
+    <form id="teamshifts-cfm-settings-form" action="" method="post" class="form-horizontal">
         {% csrf_token %}
         {% bootstrap_form_errors form %}
         <fieldset>

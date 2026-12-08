@@ -117,6 +117,7 @@ from .models import (
     VolunteerVoucherSettings,
     VoucherStatus,
     normalize_field_order,
+    canonicalize_field_order,
 )
 from .permissions import (
     TeamShiftsPermissionRequiredMixin,
@@ -269,12 +270,10 @@ class CFMApplicationFormView(PluginActiveMixin, TeamShiftsPermissionRequiredMixi
 
     def _unified_rows(self, cfm, questions):
         question_map = {q.pk: q for q in questions}
-        order = normalize_field_order(list(cfm.field_order))
-
-        present_pks = {int(item) for item in order if not isinstance(item, str)}
-        for q in questions:
-            if q.pk not in present_pks:
-                order.append(q.pk)
+        order = canonicalize_field_order(
+            list(cfm.field_order),
+            [q.pk for q in questions],
+        )
 
         # (Legacy 'role' removal from order has been moved to a database migration)
 
@@ -941,17 +940,7 @@ class QuestionReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
                         return HttpResponse(status=400)
 
                     stored_order = list(cfm.field_order)
-                    normalized_order = normalize_field_order(stored_order)
-                    current_order = []
-
-                    for item in normalized_order:
-                        if isinstance(item, str):
-                            current_order.append(item)
-                        elif isinstance(item, int) and not isinstance(item, bool) and item in live_question_pks:
-                            current_order.append(item)
-
-                    present_pks = {item for item in current_order if isinstance(item, int) and not isinstance(item, bool)}
-                    current_order.extend(question_pk for question_pk in question_pks if question_pk not in present_pks)
+                    current_order = canonicalize_field_order(stored_order, question_pks)
 
                     # Persist stale-ID cleanup even when this request is idempotent.
                     if current_order != stored_order:
@@ -960,6 +949,12 @@ class QuestionReorderView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
 
                     current_order_ids = [str(item) for item in current_order]
                     requested_order_ids = [str(item) for item in normalised]
+
+                    if (
+                        len(requested_order_ids) != len(current_order_ids)
+                        or set(requested_order_ids) != set(current_order_ids)
+                    ):
+                        return HttpResponse(status=400)
 
                     # A previous request may have committed even if its response was lost.
                     if current_order_ids == requested_order_ids:
@@ -1047,7 +1042,13 @@ class ApplicationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
         with scope(event=event):
             try:
                 cfm = event.call_for_team_members
-                field_order = normalize_field_order(list(cfm.field_order))
+                all_question_pks = TeamApplicationQuestion.objects.filter(
+                    event=event
+                ).order_by("pk").values_list("pk", flat=True)
+                field_order = canonicalize_field_order(
+                    list(cfm.field_order),
+                    list(all_question_pks),
+                )
             except CallForTeamMembers.DoesNotExist:
                 cfm = None
                 field_order = list(CFM_BUILTIN_FIELD_KEYS)

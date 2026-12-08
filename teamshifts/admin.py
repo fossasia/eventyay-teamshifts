@@ -97,9 +97,13 @@ class TeamApplicationQuestionAdmin(admin.ModelAdmin):
 
     def delete_queryset(self, request, queryset):
         with scopes_disabled():
+            selected_questions = list(queryset.values_list("event_id", "pk"))
             questions_by_event = {}
-            for event_id, question_id in queryset.values_list("event_id", "pk"):
+            selected_question_ids = set()
+
+            for event_id, question_id in selected_questions:
                 questions_by_event.setdefault(event_id, set()).add(question_id)
+                selected_question_ids.add(question_id)
 
             with transaction.atomic():
                 list(Event.objects.select_for_update().filter(pk__in=questions_by_event).order_by("pk"))
@@ -107,7 +111,10 @@ class TeamApplicationQuestionAdmin(admin.ModelAdmin):
                 for event_id, question_ids in questions_by_event.items():
                     self._remove_questions_from_order(event_id, question_ids)
 
-                super().delete_queryset(request, queryset)
+                fixed_queryset = self.model._base_manager.using(queryset.db).filter(
+                    pk__in=selected_question_ids
+                )
+                super().delete_queryset(request, fixed_queryset)
 
 
 @admin.register(TeamApplicationAnswer)

@@ -3,6 +3,25 @@ import { getReorderVersion, waitForPendingReorders } from "./dnd_sort.js";
 export function setupAjaxSorting(onUpdate) {
     let latestRequest = 0;
 
+    async function waitForReorders(requestId) {
+        try {
+            await waitForPendingReorders();
+            return true;
+        } catch (error) {
+            console.error("TeamShifts reorder could not be confirmed:", error);
+
+            if (requestId === latestRequest) {
+                window.alert(
+                    typeof window.gettext === "function"
+                        ? window.gettext("The item order could not be confirmed. Please recover the order before continuing.")
+                        : "The item order could not be confirmed. Please recover the order before continuing.",
+                );
+            }
+
+            return false;
+        }
+    }
+
     async function updateList(url, pushHistory = false, fallback = () => window.location.reload()) {
         const requestId = ++latestRequest;
         const currentList = document.querySelector("[data-teamshifts-list]");
@@ -13,7 +32,7 @@ export function setupAjaxSorting(onUpdate) {
         }
 
         try {
-            await waitForPendingReorders();
+            if (!(await waitForReorders(requestId))) return;
             if (requestId !== latestRequest) return;
 
             let html;
@@ -34,7 +53,7 @@ export function setupAjaxSorting(onUpdate) {
                 html = await response.text();
                 if (requestId !== latestRequest) return;
 
-                await waitForPendingReorders();
+                if (!(await waitForReorders(requestId))) return;
                 if (requestId !== latestRequest) return;
 
                 if (reorderVersion === getReorderVersion()) break;

@@ -44,6 +44,34 @@ def normalize_field_order(order: list) -> list:
     return result
 
 
+def canonicalize_field_order(order: list, live_question_pks: list) -> list:
+    """Return a complete field order containing only supported built-ins and live questions."""
+    live_question_pks = set(live_question_pks)
+    result = []
+    seen = set()
+
+    for item in normalize_field_order(order):
+        if isinstance(item, str):
+            if item not in CFM_BUILTIN_FIELD_KEYS:
+                if not item.isascii() or not item.isdigit():
+                    continue
+                item = int(item)
+                if item not in live_question_pks:
+                    continue
+        elif not isinstance(item, int) or isinstance(item, bool) or item not in live_question_pks:
+            continue
+
+        if item not in seen:
+            result.append(item)
+            seen.add(item)
+
+    for question_pk in sorted(live_question_pks):
+        if question_pk not in seen:
+            result.append(question_pk)
+
+    return result
+
+
 class ApplicationStatus(models.TextChoices):
     PENDING = "pending", _("Pending")
     ACCEPTED = "accepted", _("Accepted")

@@ -46,6 +46,8 @@ def question(event):
 
 
 @pytest.mark.django_db
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -106,6 +108,110 @@ def test_question_reorder_saves_order(orga_client, event, question):
             "phone",
             "availability",
         ]
+
+
+@pytest.mark.django_db
+def test_question_reorder_retry_is_idempotent(orga_client, event, question):
+    original_order = [
+        "full_name",
+        "email",
+        "phone",
+        "availability",
+        str(question.pk),
+    ]
+    requested_order = [
+        "full_name",
+        str(question.pk),
+        "email",
+        "phone",
+        "availability",
+    ]
+
+    with scope(event=event):
+        cfm = CallForTeamMembers.objects.create(
+            event=event,
+            field_order=[
+                "full_name",
+                "email",
+                "phone",
+                "availability",
+                question.pk,
+            ],
+        )
+
+    url = reverse(
+        "plugins:teamshifts:question_reorder",
+        kwargs={"organizer": event.organizer.slug, "event": event.slug},
+    )
+    payload = json.dumps({"ids": requested_order})
+    headers = {
+        "content_type": "application/json",
+        "HTTP_X_EXPECTED_ORDER": json.dumps(original_order),
+    }
+
+    first_response = orga_client.post(url, data=payload, **headers)
+    retry_response = orga_client.post(url, data=payload, **headers)
+
+    assert first_response.status_code == 204
+    assert retry_response.status_code == 204
+
+    with scope(event=event):
+        cfm.refresh_from_db()
+        assert cfm.field_order == [
+            "full_name",
+            question.pk,
+            "email",
+            "phone",
+            "availability",
+        ]
+
+
+@pytest.mark.django_db
+def test_question_reorder_rejects_stale_expected_order(orga_client, event, question):
+    current_order = [
+        "full_name",
+        "phone",
+        "email",
+        "availability",
+        question.pk,
+    ]
+    stale_expected_order = [
+        "full_name",
+        "email",
+        "phone",
+        "availability",
+        str(question.pk),
+    ]
+    requested_order = [
+        "full_name",
+        str(question.pk),
+        "email",
+        "phone",
+        "availability",
+    ]
+
+    with scope(event=event):
+        cfm = CallForTeamMembers.objects.create(
+            event=event,
+            field_order=current_order,
+        )
+
+    url = reverse(
+        "plugins:teamshifts:question_reorder",
+        kwargs={"organizer": event.organizer.slug, "event": event.slug},
+    )
+    response = orga_client.post(
+        url,
+        data=json.dumps({"ids": requested_order}),
+        content_type="application/json",
+        HTTP_X_EXPECTED_ORDER=json.dumps(stale_expected_order),
+    )
+
+    assert response.status_code == 409
+
+    with scope(event=event):
+        cfm.refresh_from_db()
+        assert cfm.field_order == current_order
 
 
 @pytest.mark.django_db
@@ -224,14 +330,15 @@ def test_admin_single_question_delete_cleans_field_order(event, question):
             ],
         )
 
+    question_id = question.pk
     model_admin = TeamApplicationQuestionAdmin(TeamApplicationQuestion, admin.site)
     model_admin.delete_model(RequestFactory().post("/admin/"), question)
 
     with scope(event=event):
         cfm.refresh_from_db()
-        assert question.pk not in cfm.field_order
-        assert str(question.pk) not in cfm.field_order
-        assert not TeamApplicationQuestion.objects.filter(pk=question.pk).exists()
+        assert question_id not in cfm.field_order
+        assert str(question_id) not in cfm.field_order
+        assert not TeamApplicationQuestion.objects.filter(pk=question_id).exists()
 
 
 @pytest.mark.django_db

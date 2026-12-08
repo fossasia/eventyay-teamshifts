@@ -14,6 +14,7 @@ let liveRegion;
 const pendingReorders = new Set();
 let reorderVersion = 0;
 let reorderFailure = null;
+let failedReorder = null;
 let navigationGuardsInstalled = false;
 let navigationPending = false;
 
@@ -24,9 +25,25 @@ export function getReorderVersion() {
 export async function waitForPendingReorders() {
     if (reorderFailure) throw reorderFailure;
 
-    while (pendingReorders.size) {
-        await Promise.all([...pendingReorders]);
-        if (reorderFailure) throw reorderFailure;
+    let timeoutId;
+    const timeout = new Promise((_, reject) => {
+        timeoutId = window.setTimeout(
+            () => reject(new Error("Timed out waiting for pending reorder requests.")),
+            35000,
+        );
+    });
+
+    try {
+        while (pendingReorders.size) {
+            await Promise.race([
+                Promise.all([...pendingReorders]),
+                timeout,
+            ]);
+
+            if (reorderFailure) throw reorderFailure;
+        }
+    } finally {
+        window.clearTimeout(timeoutId);
     }
 }
 
@@ -69,11 +86,18 @@ function installNavigationGuards() {
         navigationPending = true;
         waitForPendingReorders()
             .then(() => window.location.assign(destination.href))
-            .catch((error) => {
+            .catch(async (error) => {
                 console.error("Waiting for TeamShifts reordering failed:", error);
-                window.alert(
-                    gettext("The item order could not be confirmed. Please reload the page before continuing."),
-                );
+
+                try {
+                    await recoverTeamShiftsDragSort();
+                    window.location.assign(destination.href);
+                } catch (recoveryError) {
+                    console.error("TeamShifts reorder recovery failed:", recoveryError);
+                    window.alert(
+                        gettext("The item order could not be confirmed. Your changes are still on this page. Recover the order before navigating away."),
+                    );
+                }
             })
             .finally(() => {
                 navigationPending = false;
@@ -109,6 +133,12 @@ async function performSaveOrder(tbody, originalOrder, movedRow) {
         return;
     }
 
+    failedReorder = {
+        url: tbody.dataset.teamshiftsDndUrl,
+        ids: [...ids],
+        expectedOrder: [...originalOrder],
+    };
+
     reorderVersion += 1;
     tbody.dataset.saving = "true";
     tbody.querySelectorAll(".teamshifts-dnd-handle").forEach((handle) => {
@@ -122,10 +152,9 @@ async function performSaveOrder(tbody, originalOrder, movedRow) {
             headers: {
                 "Content-Type": "application/json",
                 "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]")?.value || "",
-                "X-Expected-Order": JSON.stringify(originalOrder),
+                "X-Expected-Order": JSON.stringify(failedReorder.expectedOrder),
             },
-            // Keep the existing reorder request body unchanged.
-            body: JSON.stringify({ ids }),
+            body: JSON.stringify({ ids: failedReorder.ids }),
         };
 
         const controller = new AbortController();
@@ -155,6 +184,9 @@ async function performSaveOrder(tbody, originalOrder, movedRow) {
         if (!tbody.isConnected) {
             throw new Error("The list changed before the new item order was confirmed.");
         }
+
+        failedReorder = null;
+        reorderFailure = null;
 
         if (movedRow) {
             const position = getRows(tbody).indexOf(movedRow) + 1;
@@ -186,54 +218,6 @@ function saveOrder(tbody, originalOrder, movedRow = null) {
     return request;
 }
 
-function captureControlState(root) {
-    const states = new Map();
-
-    root.querySelectorAll("input[name], select[name], textarea[name]").forEach((control) => {
-        const name = control.name;
-        if (!states.has(name)) states.set(name, []);
-
-        const state = { value: control.value };
-
-        if (control instanceof HTMLInputElement) {
-            state.checked = control.checked;
-        } else if (control instanceof HTMLSelectElement && control.multiple) {
-            state.selectedValues = Array.from(control.selectedOptions, (option) => option.value);
-        }
-
-        states.get(name).push(state);
-    });
-
-    return states;
-}
-
-function restoreControlState(root, states) {
-    const positions = new Map();
-
-    root.querySelectorAll("input[name], select[name], textarea[name]").forEach((control) => {
-        const name = control.name;
-        const index = positions.get(name) || 0;
-        positions.set(name, index + 1);
-
-        const state = states.get(name)?.[index];
-        if (!state) return;
-
-        control.value = state.value;
-
-        if (control instanceof HTMLInputElement && "checked" in state) {
-            control.checked = state.checked;
-        } else if (
-            control instanceof HTMLSelectElement &&
-            control.multiple &&
-            state.selectedValues
-        ) {
-            Array.from(control.options).forEach((option) => {
-                option.selected = state.selectedValues.includes(option.value);
-            });
-        }
-    });
-}
-
 export async function recoverTeamShiftsDragSort() {
     const currentTbody = document.querySelector("tbody[data-teamshifts-dnd-url]");
 
@@ -245,16 +229,75 @@ export async function recoverTeamShiftsDragSort() {
         throw new Error("A reorder request is still pending.");
     }
 
-    const response = await fetch(window.location.href, {
-        credentials: "same-origin",
-        headers: { "X-Requested-With": "XMLHttpRequest" },
-    });
+    if (failedReorder) {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 30000);
 
-    if (!response.ok) {
-        throw new Error("Unable to reload the current question order.");
+        let response;
+        try {
+            response = await fetch(failedReorder.url, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]")?.value || "",
+                    "X-Expected-Order": JSON.stringify(failedReorder.expectedOrder),
+                },
+                body: JSON.stringify({ ids: failedReorder.ids }),
+                signal: controller.signal,
+            });
+        } catch (error) {
+            if (error.name === "AbortError") {
+                throw new Error("The reorder confirmation timed out. Its outcome is still unknown.");
+            }
+            throw error;
+        } finally {
+            window.clearTimeout(timeoutId);
+        }
+
+        if (response.ok) {
+            const displayedIds = getIds(currentTbody);
+            if (
+                displayedIds.length !== failedReorder.ids.length ||
+                displayedIds.some((id, index) => id !== failedReorder.ids[index])
+            ) {
+                throw new Error("The confirmed server order does not match the displayed order.");
+            }
+
+            failedReorder = null;
+            reorderFailure = null;
+            return;
+        }
+
+        if (response.status !== 400 && response.status !== 409) {
+            throw new Error("The server could not confirm the previous reorder.");
+        }
     }
 
-    const html = await response.text();
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+
+    let html;
+    try {
+        const response = await fetch(window.location.href, {
+            credentials: "same-origin",
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+            signal: controller.signal,
+        });
+
+        if (!response.ok) {
+            throw new Error("Unable to reload the current question order.");
+        }
+
+        html = await response.text();
+    } catch (error) {
+        if (error.name === "AbortError") {
+            throw new Error("Reloading the current question order timed out.");
+        }
+        throw error;
+    } finally {
+        window.clearTimeout(timeoutId);
+    }
     const parsed = new DOMParser().parseFromString(html, "text/html");
     const updatedTbody = parsed.querySelector("tbody[data-teamshifts-dnd-url]");
 
@@ -262,16 +305,45 @@ export async function recoverTeamShiftsDragSort() {
         throw new Error("The updated question list could not be found.");
     }
 
-    const controlStates = captureControlState(currentTbody);
+    const existingRows = new Map(
+        getRows(currentTbody).map((row) => [row.dataset.dndId, row]),
+    );
+    const orderedRows = Array.from(
+        updatedTbody.querySelectorAll(":scope > tr[data-dnd-id]"),
+        (updatedRow) => {
+            const existingRow = existingRows.get(updatedRow.dataset.dndId);
+            if (existingRow) return existingRow;
+
+            const newRow = updatedRow.cloneNode(true);
+
+            const binaryToggle = newRow.querySelector(
+                ".toggle-switch[data-question-id] input",
+            );
+            if (binaryToggle) {
+                binaryToggle.addEventListener("change", window.handleBinaryToggle);
+            }
+
+            const requiredDropdown = newRow.querySelector(
+                ".required-status-dropdown[data-question-id]",
+            );
+            if (requiredDropdown) {
+                requiredDropdown.addEventListener(
+                    "change",
+                    window.handleRequiredDropdownChange,
+                );
+            }
+
+            return newRow;
+        },
+    );
+
     window.Sortable?.get(currentTbody)?.destroy();
+    currentTbody.replaceChildren(...orderedRows);
 
-    const replacement = updatedTbody.cloneNode(true);
-    restoreControlState(replacement, controlStates);
-    currentTbody.replaceWith(replacement);
-
-    // The server-rendered order is now authoritative.
+    // The server determines the row set and order; surviving controls retain their listeners.
+    failedReorder = null;
     reorderFailure = null;
-    setupTeamShiftsDragSort(replacement.parentElement);
+    setupTeamShiftsDragSort(currentTbody.parentElement);
 }
 
 export function setupTeamShiftsDragSort(root = document) {

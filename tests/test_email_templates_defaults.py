@@ -8,9 +8,9 @@ from i18nfield.strings import LazyI18nString
 from teamshifts.mail.default_templates import get_default_template
 from teamshifts.models import EmailTemplateRoles, TeamShiftsEmailTemplate
 
-migration_0038 = importlib.import_module("teamshifts.migrations.0038_update_stock_email_templates_terminology")
-migrate_stock_templates = migration_0038.migrate_stock_templates
-reverse_migrate_stock_templates = migration_0038.reverse_migrate_stock_templates
+migration_0039 = importlib.import_module("teamshifts.migrations.0039_update_stock_email_templates_terminology")
+migrate_stock_templates = migration_0039.migrate_stock_templates
+reverse_migrate_stock_templates = migration_0039.reverse_migrate_stock_templates
 
 
 @pytest.mark.parametrize("role", EmailTemplateRoles.values)
@@ -92,7 +92,7 @@ def test_shift_reminder_template_clarity():
 
 
 @pytest.mark.django_db
-def test_migration_0038_migrates_stock_and_leaves_custom_templates(event):
+def test_migration_0039_migrates_stock_and_leaves_custom_templates(event):
     with scope(event=event):
         stock_template = TeamShiftsEmailTemplate.objects.create(
             event=event,

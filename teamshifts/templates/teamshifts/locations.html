@@ -74,10 +74,14 @@
       <p>{% blocktrans trimmed %}No locations have been defined for this event yet.{% endblocktrans %}</p>
     </div>
   {% else %}
+    {% if current_ordering == "position" and not request.GET.q and not request.GET.search and not request.GET.status and not request.GET.filter %}
+      {% url "plugins:teamshifts:location_reorder" organizer=request.organizer.slug event=request.event.slug as reorder_url %}
+    {% endif %}
+    {% trans "Drag-and-drop reordering is unavailable while custom sorting or filtering is active." as reorder_disabled_label %}
     <div class='table-responsive'>
-      {% if current_ordering != "position" or request.GET.q or request.GET.search or request.GET.status or request.GET.filter %}
+      {% if not reorder_url %}
         <div class="alert alert-info">
-          {% trans "Drag-and-drop reordering is unavailable while custom sorting or filtering is active." %}
+          {{ reorder_disabled_label }}
           <a href="?{% url_replace request 'sort' '' 'q' '' 'search' '' 'status' '' 'filter' '' 'page' '1' %}" class="alert-link">
             {% trans "Reset to default order" %}
           </a>
@@ -86,6 +90,7 @@
       <table class='table table-hover table-quotas'>
         <thead>
           <tr>
+            <th class='teamshifts-drag-col'><span class='sr-only'>{% trans "Order" %}</span></th>
             {% trans "Name" as location_name_label %}
             <th aria-sort="{% if current_ordering == 'name' %}ascending{% elif current_ordering == '-name' %}descending{% else %}none{% endif %}">{% include "teamshifts/_sort_header.html" with label=location_name_label field="name" current_ordering=current_ordering %}</th>
             {% trans "Source" as source_label %}
@@ -94,9 +99,21 @@
             <th class='text-right'>{% trans "Actions" %}</th>
           </tr>
         </thead>
-        <tbody{% if current_ordering == "position" and not request.GET.q and not request.GET.search and not request.GET.status and not request.GET.filter %} data-dnd-url='{% url "plugins:teamshifts:location_reorder" organizer=request.organizer.slug event=request.event.slug %}'{% endif %}>
+        <tbody{% if reorder_url %} data-teamshifts-sort-url='{{ reorder_url }}'{% endif %}>
           {% for location in locations %}
             <tr data-dnd-id='{{ location.pk }}'>
+              <td class='teamshifts-drag-cell'>
+                {% if reorder_url %}
+                  {% if location.is_from_talks and location.linked_room %}
+                    {% blocktrans trimmed with name=location.linked_room.name asvar move_label %}Move {{ name }}{% endblocktrans %}
+                  {% else %}
+                    {% blocktrans trimmed with name=location.name asvar move_label %}Move {{ name }}{% endblocktrans %}
+                  {% endif %}
+                  {% include "teamshifts/_drag_handle.html" with label=move_label %}
+                {% else %}
+                  {% include "teamshifts/_drag_handle.html" with disabled=True disabled_label=reorder_disabled_label %}
+                {% endif %}
+              </td>
               <td>
                 <strong>
                   {% if location.is_from_talks and location.linked_room %}
@@ -125,7 +142,7 @@
                 {% endif %}
               </td>
               <td class='text-muted'>{% if location.description %}{{ location.description|rich_text }}{% else %}—{% endif %}</td>
-              <td class='text-right flip dnd-container'>
+              <td class='text-right flip'>
                 {% if location.is_from_talks %}
                   <span class='text-muted' title='{% trans "This room is managed in the Talks schedule settings." %}'>
                     <i class='fa fa-lock'></i> {% trans "Read-only" %}

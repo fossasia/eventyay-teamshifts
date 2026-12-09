@@ -688,3 +688,98 @@ label .optional {
 .ts-wrap-cell {
     overflow-wrap: anywhere;
 }
+
+/*
+ * Drag-and-drop sorting of locations and application form fields (drag_sort.js, _drag_handle.html).
+ * Matches Video -> Rooms & Stages: a 24px mdi-drag-vertical handle on the left of each row, a floating
+ * row with a shadow while dragging, and a muted handle when sorting is unavailable.
+ */
+.table > thead > tr > th.teamshifts-drag-col,
+.table > tbody > tr > td.teamshifts-drag-cell {
+    width: 1%;
+    padding-right: 0;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.teamshifts-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: rgba(0, 0, 0, 0.54);
+    line-height: 1;
+    vertical-align: middle;
+    cursor: row-resize;
+    user-select: none;
+    touch-action: none;
+}
+
+.teamshifts-drag-handle svg {
+    display: block;
+    width: 24px;
+    height: 24px;
+    fill: currentColor;
+}
+
+.teamshifts-drag-handle:hover,
+.teamshifts-drag-handle:focus-visible {
+    color: rgba(0, 0, 0, 0.87);
+}
+
+.teamshifts-drag-handle:focus {
+    outline: none;
+}
+
+.teamshifts-drag-handle:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+}
+
+.teamshifts-drag-handle.disabled {
+    color: #e0e0e0;
+    cursor: auto;
+}
+
+[data-teamshifts-sort-url] > tr:hover > td,
+[data-teamshifts-sort-url] > tr:hover > th {
+    background-color: #f5f5f5;
+}
+
+/* The gap the dragged row leaves in the list. */
+[data-teamshifts-sort-url] > tr.teamshifts-sort-placeholder > td,
+[data-teamshifts-sort-url] > tr.teamshifts-sort-placeholder > th {
+    background-color: #fafafa;
+}
+
+[data-teamshifts-sort-url] > tr.teamshifts-sort-placeholder > * > * {
+    visibility: hidden;
+}
+
+/* The floating copy of the row that follows the pointer. */
+[data-teamshifts-sort-url] > tr.teamshifts-sort-helper {
+    background-color: #ffffff;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+    opacity: 1 !important;
+}
+
+[data-teamshifts-sort-url] > tr.teamshifts-sort-helper > td,
+[data-teamshifts-sort-url] > tr.teamshifts-sort-helper > th {
+    background-color: #ffffff;
+    border-top: 0;
+}
+
+[data-teamshifts-sort-url] > tr.teamshifts-sort-helper > * > * {
+    visibility: visible;
+}
+
+body.teamshifts-sorting,
+body.teamshifts-sorting * {
+    cursor: grabbing !important;
+}

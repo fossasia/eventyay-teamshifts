@@ -1932,8 +1932,11 @@ class ShiftLocationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin
                     "-pk" if desc else "pk",
                 )
             else:
-                ordering = self.default_sort_field
-                qs = self.sort_queryset(qs)
+                if ordering == "-position":
+                    qs = qs.order_by("-position", "name", "-pk")
+                else:
+                    ordering = self.default_sort_field
+                    qs = qs.order_by("position", "name", "pk")
 
             locations = list(qs)
             already_linked_room_ids = {loc.linked_room_id for loc in locations if loc.linked_room_id is not None}

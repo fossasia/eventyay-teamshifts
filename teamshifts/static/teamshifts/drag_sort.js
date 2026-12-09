@@ -8,15 +8,23 @@
  *
  * It reuses the SortableJS that pretixcontrol/base.html already loads and posts the same
  * {ids: [...]} JSON as before, so the reorder endpoints stay unchanged. The handle can also be moved
- * with the arrow keys. Lists where sorting is unavailable render no URL and disabled handles instead.
+ * with the arrow keys, which works even when SortableJS is unavailable. Lists where sorting is
+ * unavailable render no URL and disabled handles instead.
  */
 
 const LIST_SELECTOR = "[data-teamshifts-sort-url]";
 const ROW_SELECTOR = "[data-dnd-id]";
 const HANDLE_SELECTOR = "[data-teamshifts-drag-handle]";
 const ANIMATION_MS = 300; // vue-slicksort's default transition, as used by Rooms & Stages.
+const REQUEST_TIMEOUT_MS = 15000;
 
-const listState = new WeakMap();
+/*
+ * Save state per reorder URL rather than per <tbody>: an AJAX list update replaces the <tbody>, and the
+ * replacement must wait for, and build on, the saves the old one started. Each request sends the order
+ * shown when it starts, so a request never posts an order the page no longer shows.
+ */
+const saveStates = new Map();
+const initializedLists = new WeakSet();
 let statusRegion = null;
 
 function gettext(msgid) {
@@ -35,6 +43,12 @@ function getRows(list) {
 
 function getIds(list) {
     return getRows(list).map((row) => row.dataset.dndId);
+}
+
+function haveSameRows(ids, otherIds) {
+    if (!ids || !otherIds || ids.length !== otherIds.length) return false;
+    const other = new Set(otherIds);
+    return ids.every((id) => other.has(id));
 }
 
 function getCsrfToken() {
@@ -61,36 +75,132 @@ function restoreOrder(list, ids) {
     });
 }
 
-function saveOrder(list) {
-    const state = listState.get(list);
-    const ids = getIds(list);
-    // Saves run one after another, so quick successive moves reach the server in order.
-    state.queue = state.queue.then(async () => {
-        list.setAttribute("aria-busy", "true");
-        try {
-            const response = await fetch(list.dataset.teamshiftsSortUrl, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-CSRFToken": getCsrfToken(),
-                    "X-Requested-With": "XMLHttpRequest",
-                },
-                credentials: "same-origin",
-                body: JSON.stringify({ ids }),
-            });
-            if (!response.ok || response.redirected) {
-                throw new Error(`Saving the order failed with status ${response.status}`);
-            }
-            state.savedIds = ids;
-        } catch (err) {
-            console.error(err);
-            restoreOrder(list, state.savedIds);
-            window.alert(gettext("The new order could not be saved. Reload the page and try again."));
-        } finally {
+// Aborts the request, including reading its response with `read`, when it takes too long.
+async function fetchWithTimeout(url, options, read = (response) => response) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+        return await read(await fetch(url, { ...options, signal: controller.signal }));
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Returns "saved", "rejected" when the server answered that it did not save the order, or "unknown"
+// when the answer was lost (network error, timeout, gateway error) and the order may have been saved.
+async function postOrder(url, ids) {
+    let response;
+    try {
+        response = await fetchWithTimeout(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": getCsrfToken(),
+                "X-Requested-With": "XMLHttpRequest",
+            },
+            credentials: "same-origin",
+            body: JSON.stringify({ ids }),
+        });
+    } catch (err) {
+        console.error("Saving the order failed", err);
+        return "unknown";
+    }
+    if (response.ok && !response.redirected) return "saved";
+    console.error(`Saving the order failed with status ${response.status}`);
+    return response.status >= 500 ? "unknown" : "rejected";
+}
+
+// Shows the order the server has saved, read from a fresh copy of the page.
+async function showServerOrder(state) {
+    const url = state.list.dataset.teamshiftsSortUrl;
+    try {
+        const html = await fetchWithTimeout(
+            window.location.href,
+            { headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin" },
+            (response) => {
+                if (!response.ok) throw new Error(`Loading the saved order failed with status ${response.status}`);
+                return response.text();
+            },
+        );
+        const page = new DOMParser().parseFromString(html, "text/html");
+        const serverList = Array.from(page.querySelectorAll(LIST_SELECTOR)).find(
+            (el) => el.dataset.teamshiftsSortUrl === url,
+        );
+        const serverIds = serverList ? getIds(serverList) : null;
+        if (!haveSameRows(serverIds, getIds(state.list))) throw new Error("The list on the server has changed");
+        restoreOrder(state.list, serverIds);
+        state.savedIds = serverIds;
+        window.alert(gettext("The new order could not be confirmed. The list now shows the saved order."));
+    } catch (err) {
+        console.error(err);
+        state.savedIds = null;
+        window.alert(gettext("The new order could not be confirmed. Reload the page to see the saved order."));
+    }
+}
+
+async function runSaves(state) {
+    try {
+        while (state.dirty) {
+            state.dirty = false;
+            const list = state.list;
+            const ids = getIds(list);
+            state.sendingIds = ids;
+            list.setAttribute("aria-busy", "true");
+            const result = await postOrder(list.dataset.teamshiftsSortUrl, ids);
             list.removeAttribute("aria-busy");
+            state.sendingIds = null;
+
+            if (result === "saved") {
+                state.savedIds = ids;
+                continue;
+            }
+            // Moves made meanwhile were based on the order that failed, so they are dropped and the page
+            // shows the saved order again.
+            state.dirty = false;
+            if (result === "rejected" && state.savedIds) {
+                restoreOrder(state.list, state.savedIds);
+                window.alert(gettext("The new order could not be saved. Reload the page and try again."));
+            } else if (result === "rejected") {
+                window.alert(gettext("The new order could not be saved. Reload the page to see the saved order."));
+            } else {
+                await showServerOrder(state);
+            }
+            state.dirty = false;
         }
-    });
-    return state.queue;
+    } finally {
+        state.list.removeAttribute("aria-busy");
+        state.sendingIds = null;
+        state.running = null;
+    }
+}
+
+function saveOrder(list) {
+    const state = adoptList(list);
+    state.dirty = true;
+    if (!state.running) state.running = runSaves(state);
+    return state.running;
+}
+
+// Makes `list` the list that the saves for its URL read from. A list that replaces one with saves still
+// pending is shown in the order those saves are sending.
+function adoptList(list) {
+    const url = list.dataset.teamshiftsSortUrl;
+    const state = saveStates.get(url);
+    if (!state) {
+        const created = { list, savedIds: getIds(list), sendingIds: null, dirty: false, running: null };
+        saveStates.set(url, created);
+        return created;
+    }
+    if (state.list !== list) {
+        const pendingIds = state.dirty ? getIds(state.list) : state.sendingIds;
+        state.list = list;
+        if (pendingIds && haveSameRows(pendingIds, getIds(list))) {
+            restoreOrder(list, pendingIds);
+        } else if (!state.running) {
+            state.savedIds = getIds(list);
+        }
+    }
+    return state;
 }
 
 // The floating copy of a dragged table row loses its column widths, so they are fixed while it is held.
@@ -113,7 +223,7 @@ function moveWithKeyboard(event) {
     const handle = event.target.closest(HANDLE_SELECTOR);
     const row = handle?.closest(ROW_SELECTOR);
     const list = row?.parentElement;
-    if (!list || !list.matches(LIST_SELECTOR) || !listState.has(list)) return;
+    if (!list || !list.matches(LIST_SELECTOR) || !initializedLists.has(list)) return;
 
     const sibling = event.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
     if (!sibling || !sibling.matches(ROW_SELECTOR)) return;
@@ -132,33 +242,36 @@ function moveWithKeyboard(event) {
     saveOrder(list);
 }
 
-export function initDragSort(root = document) {
-    if (typeof window.Sortable === "undefined") return;
-
+function createPointerSorting(list) {
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-    root.querySelectorAll(LIST_SELECTOR).forEach((list) => {
-        if (listState.has(list)) return;
-        listState.set(list, { savedIds: getIds(list), queue: Promise.resolve() });
+    window.Sortable.create(list, {
+        handle: HANDLE_SELECTOR,
+        draggable: ROW_SELECTOR,
+        direction: "vertical",
+        animation: reduceMotion ? 0 : ANIMATION_MS,
+        // A floating, styled copy of the row follows the pointer, like Rooms & Stages' sorting helper.
+        forceFallback: true,
+        fallbackTolerance: 3,
+        ghostClass: "teamshifts-sort-placeholder",
+        fallbackClass: "teamshifts-sort-helper",
+        onChoose: (evt) => lockCellWidths(evt.item),
+        onUnchoose: (evt) => unlockCellWidths(evt.item),
+        onStart: () => document.body.classList.add("teamshifts-sorting"),
+        onEnd: (evt) => {
+            document.body.classList.remove("teamshifts-sorting");
+            if (evt.oldIndex !== evt.newIndex) saveOrder(list);
+        },
+    });
+}
 
-        window.Sortable.create(list, {
-            handle: HANDLE_SELECTOR,
-            draggable: ROW_SELECTOR,
-            direction: "vertical",
-            animation: reduceMotion ? 0 : ANIMATION_MS,
-            // A floating, styled copy of the row follows the pointer, like Rooms & Stages' sorting helper.
-            forceFallback: true,
-            fallbackTolerance: 3,
-            ghostClass: "teamshifts-sort-placeholder",
-            fallbackClass: "teamshifts-sort-helper",
-            onChoose: (evt) => lockCellWidths(evt.item),
-            onUnchoose: (evt) => unlockCellWidths(evt.item),
-            onStart: () => document.body.classList.add("teamshifts-sorting"),
-            onEnd: (evt) => {
-                document.body.classList.remove("teamshifts-sorting");
-                if (evt.oldIndex !== evt.newIndex) saveOrder(list);
-            },
-        });
+export function initDragSort(root = document) {
+    root.querySelectorAll(LIST_SELECTOR).forEach((list) => {
+        if (initializedLists.has(list)) return;
+        initializedLists.add(list);
+        adoptList(list);
+        // Keyboard sorting needs only the list state above; dragging with the pointer needs SortableJS.
+        if (typeof window.Sortable !== "undefined") createPointerSorting(list);
     });
 }
 

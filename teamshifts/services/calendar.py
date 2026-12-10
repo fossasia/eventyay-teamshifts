@@ -1,5 +1,5 @@
 import datetime as dt
-from urllib.parse import urlencode, urlparse, urlunparse
+from urllib.parse import urlencode
 
 from django_scopes import scopes_disabled
 from eventyay.agenda.views.utils import build_google_calendar_url
@@ -56,6 +56,5 @@ def build_assignment_google_calendar_url(assignment):
 
 
 def build_google_calendar_subscription_url(ics_url):
-    # As in core, subscribe over http: Google Calendar often fails to add https feeds.
-    feed_url = urlunparse(("http",) + urlparse(ics_url)[1:])
-    return f"{GOOGLE_CALENDAR_SUBSCRIPTION_URL}?{urlencode({'cid': feed_url})}"
+    # The feed URL carries the member's secret token, so it keeps its https scheme.
+    return f"{GOOGLE_CALENDAR_SUBSCRIPTION_URL}?{urlencode({'cid': ics_url})}"

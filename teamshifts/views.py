@@ -151,6 +151,7 @@ from .services.members import (
     add_member_from_organizer,
     hidden_after_removal_filter,
     remove_members_from_team,
+    removed_event_ids,
     upcoming_assignment_filter,
 )
 from .services.reminders import my_shifts_url
@@ -4398,11 +4399,12 @@ class MyShiftsGlobalView(LoginRequiredMixin, TemplateView):
                 .order_by("shift__event__name", "shift__event_id", "shift__start_time")
             )
 
+            filtered_event = None
             if filter_form.is_valid():
-                event = filter_form.cleaned_data.get("event")
+                filtered_event = filter_form.cleaned_data.get("event")
                 search = filter_form.cleaned_data.get("search")
-                if event:
-                    qs = qs.filter(shift__event=event)
+                if filtered_event:
+                    qs = qs.filter(shift__event=filtered_event)
                 if search:
                     qs = qs.filter(shift__name__icontains=search)
 
@@ -4436,17 +4438,22 @@ class MyShiftsGlobalView(LoginRequiredMixin, TemplateView):
             published_event_ids = set(
                 CallForTeamMembers.objects.filter(event_id__in=event_ids, shift_schedule_published=True).values_list("event_id", flat=True)
             )
-        ctx["cert_event_ids"] = cert_event_ids
+            # The calendar leaves out events the member was removed from, as get_member_assignments does.
+            calendar_event_ids = event_ids - {row["event_id"] for row in removed_event_ids(self.request.user)}
         ctx["checkout_event_ids"] = checkout_event_ids
         ctx["published_event_ids"] = published_event_ids
         ctx["now"] = now()
 
+        events = {assignment.shift.event_id: assignment.shift.event for assignment in assignments}
+        ctx["certificate_events"] = [event for event_id, event in events.items() if event_id in cert_event_ids]
+
         token = get_or_create_calendar_token(self.request.user)
-        ctx["calendar_links"] = _my_shifts_calendar_links(token.token)
-        ctx["event_calendar_links"] = {event_id: _my_shifts_calendar_links(token.token, event_id) for event_id in event_ids}
-        ctx["shift_google_calendar_links"] = {
-            assignment.shift_id: reverse("plugins:teamshifts:my_shifts_calendar_google") + _my_shifts_calendar_query(shift_id=assignment.shift_id)
+        ctx["calendar_event"] = filtered_event
+        ctx["calendar_links"] = _my_shifts_calendar_links(token.token, filtered_event.pk if filtered_event else None)
+        ctx["shift_calendar_links"] = {
+            assignment.shift_id: _my_shifts_shift_calendar_links(assignment.shift_id)
             for assignment in assignments
+            if assignment.shift.event_id in calendar_event_ids
         }
         return ctx
 
@@ -4475,6 +4482,23 @@ def _my_shifts_calendar_links(token, event_id=None):
     }
 
 
+def _my_shifts_shift_calendar_links(shift_id):
+    query = _my_shifts_calendar_query(shift_id=shift_id)
+    return {
+        "google": reverse("plugins:teamshifts:my_shifts_calendar_google") + query,
+        "download": reverse("plugins:teamshifts:my_shifts_calendar_download") + query,
+    }
+
+
+def _get_calendar_shift_id(request):
+    raw = request.GET.get("shift")
+    if raw is None:
+        return None
+    if not (raw.isascii() and raw.isdigit()):
+        raise Http404
+    return int(raw)
+
+
 def _get_calendar_event_id(request):
     raw = request.GET.get("event")
     if raw is None:
@@ -4487,10 +4511,16 @@ def _get_calendar_event_id(request):
     return int(raw)
 
 
-def _my_shifts_calendar_response(request, user, event_id):
+def _my_shifts_calendar_response(request, user, event_id, shift_id=None):
+    assignments = get_member_assignments(user, event_id)
     with scopes_disabled():
+        if shift_id is not None:
+            assignments = list(assignments.filter(shift_id=shift_id))
+            if not assignments:
+                raise Http404
+            event_id = assignments[0].shift.event_id
         event = Event.objects.filter(pk=event_id).first() if event_id is not None else None
-    exporter = MyShiftsICalExporter(event, get_member_assignments(user, event_id))
+    exporter = MyShiftsICalExporter(event, assignments)
     file_name, file_type, data = exporter.render(request=request)
     etag = quote_etag(hashlib.sha1(str(data).encode()).hexdigest())
     headers = {
@@ -4503,7 +4533,7 @@ def _my_shifts_calendar_response(request, user, event_id):
 
 class MyShiftsCalendarDownloadView(LoginRequiredMixin, View):
     def get(self, request):
-        return _my_shifts_calendar_response(request, request.user, _get_calendar_event_id(request))
+        return _my_shifts_calendar_response(request, request.user, _get_calendar_event_id(request), _get_calendar_shift_id(request))
 
 
 class MyShiftsCalendarFeedView(View):
@@ -4515,23 +4545,18 @@ class MyShiftsCalendarFeedView(View):
 
 
 def _get_google_calendar_assignment(request, event_id):
-    """Pick the single shift a Google Calendar link should pre-fill, as core does for a speaker's talks.
+    """The member's shift that a ``shift`` parameter asks Google Calendar to pre-fill.
 
-    A ``shift`` parameter names one of the member's shifts; otherwise a member with exactly one shift in
-    the requested scope gets that shift. Google can only pre-fill one event, so ``None`` means subscribe.
+    Google can pre-fill only one event, so links without ``shift`` get ``None`` and subscribe to the feed.
     """
-    raw = request.GET.get("shift")
+    shift_id = _get_calendar_shift_id(request)
+    if shift_id is None:
+        return None
     with scopes_disabled():
-        assignments = get_member_assignments(request.user, event_id)
-        if raw is not None:
-            if not (raw.isascii() and raw.isdigit()):
-                raise Http404
-            assignment = assignments.filter(shift_id=raw).first()
-            if assignment is None:
-                raise Http404
-            return assignment
-        candidates = list(assignments[:2])
-    return candidates[0] if len(candidates) == 1 else None
+        assignment = get_member_assignments(request.user, event_id).filter(shift_id=shift_id).first()
+    if assignment is None:
+        raise Http404
+    return assignment
 
 
 class MyShiftsCalendarRedirectView(LoginRequiredMixin, View):

@@ -56,6 +56,13 @@
     <i class="fa fa-calendar-plus-o"></i>
     {% translate "Add to calendar" %}
   </button>
+  {% if certificate_events %}
+    <button type="button" class="btn btn-default" data-toggle="collapse" data-target="#my-shifts-certificates-panel"
+            aria-expanded="false" aria-controls="my-shifts-certificates-panel">
+      <i class="fa fa-certificate"></i>
+      {% translate "Certificates" %}
+    </button>
+  {% endif %}
 </p>
 
 <div id="my-shifts-calendar-panel" class="collapse my-shifts-calendar-collapse">
@@ -70,6 +77,13 @@
           Anyone with this link can see your shifts, so keep it private.
         {% endblocktranslate %}
       </p>
+      {% if calendar_event %}
+        <p class="text-muted">
+          {% blocktranslate trimmed with event=calendar_event.name %}
+            This link only includes your shifts for {{ event }}.
+          {% endblocktranslate %}
+        </p>
+      {% endif %}
       {% if not assignments %}
         <p class="text-muted">{% translate "You have no shifts yet. Your shifts will appear in your calendar once you sign up." %}</p>
       {% endif %}
@@ -106,6 +120,27 @@
     </div>
   </div>
 </div>
+
+{% if certificate_events %}
+  <div id="my-shifts-certificates-panel" class="collapse my-shifts-certificates-collapse">
+    <div class="panel panel-default">
+      <div class="panel-heading">
+        <h3 class="panel-title"><i class="fa fa-certificate"></i> {% translate "Certificates" %}</h3>
+      </div>
+      <ul class="list-group">
+        {% for event in certificate_events %}
+          <li class="list-group-item my-shifts-certificate-item">
+            <span>{{ event.name }}</span>
+            <a href="{% url 'plugins:teamshifts:my_shifts_certificate_download' event_id=event.pk %}" class="btn btn-default btn-xs">
+              <i class="fa fa-download"></i>
+              {% translate "Download" %}
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+{% endif %}
 
 <div data-ajax-results-region>
   {% if assignments %}
@@ -195,38 +230,28 @@
                         </button>
                       </form>
                     {% endif %}
-                    {% with links=event_calendar_links|dict_get:event.pk %}
-                      <div class="btn-group">
-                        <button type="button" class="btn btn-default btn-xs dropdown-toggle" data-toggle="dropdown"
-                                aria-haspopup="true" aria-expanded="false">
-                          <i class="fa fa-calendar-plus-o"></i>
-                          {% translate "Add to calendar" %}
-                          <span class="caret"></span>
-                        </button>
-                        <ul class="dropdown-menu dropdown-menu-right">
-                          <li>
-                            <a href="{{ shift_google_calendar_links|dict_get:assignment.shift_id }}" target="_blank" rel="noopener noreferrer">
-                              <i class="fa fa-google"></i> {% translate "Google Calendar" %}
-                            </a>
-                          </li>
-                          <li>
-                            <a href="{{ links.webcal }}"><i class="fa fa-apple"></i> {% translate "Apple / Outlook" %}</a>
-                          </li>
-                          <li>
-                            <a href="{{ links.download }}"><i class="fa fa-download"></i> {% translate "Download .ics file" %}</a>
-                          </li>
-                        </ul>
-                      </div>
-                    {% endwith %}
-                    {% ifchanged event.pk %}
-                      {% if event.pk|in_set:cert_event_ids %}
-                        <a href="{% url 'plugins:teamshifts:my_shifts_certificate_download' event_id=event.pk %}"
-                           class="btn btn-default btn-xs my-shifts-cert-btn">
-                          <i class="fa fa-download"></i>
-                          {% translate "Certificate" %}
-                        </a>
+                    {% with links=shift_calendar_links|dict_get:assignment.shift_id %}
+                      {% if links %}
+                        <div class="btn-group">
+                          <button type="button" class="btn btn-default btn-xs dropdown-toggle" data-toggle="dropdown"
+                                  aria-haspopup="true" aria-expanded="false">
+                            <i class="fa fa-calendar-plus-o"></i>
+                            {% translate "Add to calendar" %}
+                            <span class="caret"></span>
+                          </button>
+                          <ul class="dropdown-menu dropdown-menu-right">
+                            <li>
+                              <a href="{{ links.google }}" target="_blank" rel="noopener noreferrer">
+                                <i class="fa fa-google"></i> {% translate "Google Calendar" %}
+                              </a>
+                            </li>
+                            <li>
+                              <a href="{{ links.download }}"><i class="fa fa-download"></i> {% translate "Download .ics file" %}</a>
+                            </li>
+                          </ul>
+                        </div>
                       {% endif %}
-                    {% endifchanged %}
+                    {% endwith %}
                   </div>
                 </td>
               </tr>

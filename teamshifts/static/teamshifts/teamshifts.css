@@ -243,8 +243,16 @@ label .optional {
 }
 
 
-.my-shifts-calendar-collapse {
+.my-shifts-calendar-collapse,
+.my-shifts-certificates-collapse {
   overflow: hidden;
+}
+
+.my-shifts-certificate-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .my-shifts-calendar-options {
@@ -252,10 +260,6 @@ label .optional {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.my-shifts-cert-btn {
-  white-space: nowrap;
 }
 
 .shift-checkout-form,

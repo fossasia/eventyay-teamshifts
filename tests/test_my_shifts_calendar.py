@@ -1,5 +1,6 @@
+import datetime as dt
 import json
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import pytest
 from django.conf import settings
@@ -11,6 +12,7 @@ from eventyay.base.models import Event, Organizer, User
 from teamshifts.models import (
     ApplicationStatus,
     CallForTeamMembers,
+    MemberCertificate,
     Shift,
     ShiftAssignment,
     ShiftCalendarToken,
@@ -159,7 +161,8 @@ def test_my_shifts_page_shows_calendar_options(client, user, assignment):
     assert response.status_code == 200
     body = response.content.decode()
     assert "Add to calendar" in body
-    assert "Add these shifts to calendar" in body
+    google_link = reverse("plugins:teamshifts:my_shifts_calendar_google") + "?" + urlencode({"shift": assignment.shift_id})
+    assert google_link in body
     assert "Download .ics file" in body
     assert "Reset link" in body
     token = ShiftCalendarToken.objects.get(user=user).token
@@ -209,3 +212,116 @@ def test_shift_schedule_toolbar_offers_my_shifts_calendar(client, user, event, a
     assert all(exporter["export_url"].endswith(f"?event={event.pk}") for exporter in exporters)
     assert all("<svg" in exporter["qrcode_svg"] for exporter in exporters)
     assert b'id="pretalx-schedule-meta"' in response.content
+
+
+def google_template_params(response):
+    assert response.status_code == 302
+    location = urlparse(response["Location"])
+    assert f"{location.scheme}://{location.netloc}{location.path}" == "https://calendar.google.com/calendar/render"
+    return {key: values[0] for key, values in parse_qs(location.query).items()}
+
+
+@pytest.mark.django_db
+def test_google_calendar_prefills_requested_shift(client, user, event, assignment):
+    make_assignment(event, user, name="Teardown", role_name="Teardown")
+    client.force_login(user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_calendar_google"), {"shift": assignment.shift_id})
+    params = google_template_params(response)
+    shift = assignment.shift
+    assert params["action"] == "TEMPLATE"
+    assert params["text"] == "Setup – Logistics & Setup"
+    assert params["location"] == "Main Stage"
+    assert params["dates"] == f"{shift.start_time.astimezone(dt.UTC):%Y%m%dT%H%M%SZ}/{shift.end_time.astimezone(dt.UTC):%Y%m%dT%H%M%SZ}"
+    assert str(event.name) in params["details"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("scoped", [True, False])
+def test_google_calendar_links_without_shift_subscribe(client, user, event, second_event, assignment, token, scoped):
+    make_assignment(second_event, user, name="Teardown", role_name="Teardown")
+    client.force_login(user)
+    params = {"event": event.pk} if scoped else {}
+    response = client.get(reverse("plugins:teamshifts:my_shifts_calendar_google"), params)
+    assert response.status_code == 302
+    assert response["Location"].startswith("https://calendar.google.com/calendar/r?")
+    google_target = parse_qs(urlparse(response["Location"]).query)["cid"][0]
+    expected_query = f"?event={event.pk}" if scoped else ""
+    assert google_target == urljoin(settings.SITE_URL, feed_url(token.token)) + expected_query
+
+
+@pytest.mark.django_db
+def test_removed_member_in_progress_shift_has_no_calendar_menu(client, user, event, second_event, assignment):
+    other = make_assignment(second_event, user, name="Teardown", role_name="Teardown")
+    assignment.started_at = now() - timedelta(minutes=30)
+    assignment.save(update_fields=["started_at"])
+    TeamMemberApplication.objects.create(event=event, user=user, status=ApplicationStatus.REMOVED)
+    client.force_login(user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_global"))
+    assert response.status_code == 200
+    body = response.content.decode()
+    google_link = reverse("plugins:teamshifts:my_shifts_calendar_google") + "?" + urlencode({"shift": assignment.shift_id})
+    other_google_link = reverse("plugins:teamshifts:my_shifts_calendar_google") + "?" + urlencode({"shift": other.shift_id})
+    assert "Check out" in body
+    assert f'href="{google_link}"' not in body
+    assert f'href="{other_google_link}"' in body
+    assert assignment.shift_id not in response.context["shift_calendar_links"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("shift_param", ["999999", "\u00b2"])
+def test_google_calendar_unknown_shift_is_404(client, user, assignment, shift_param):
+    client.force_login(user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_calendar_google"), {"shift": shift_param})
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_google_calendar_refuses_other_members_shift(client, event, assignment, other_user):
+    client.force_login(other_user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_calendar_google"), {"shift": assignment.shift_id})
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_download_single_shift(client, user, event, assignment):
+    make_assignment(event, user, name="Teardown", role_name="Teardown")
+    client.force_login(user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_calendar_download"), {"shift": assignment.shift_id})
+    assert response.status_code == 200
+    body = response.content.decode()
+    assert body.count("BEGIN:VEVENT") == 1
+    assert "Setup" in body
+    assert "Teardown" not in body
+
+
+@pytest.mark.django_db
+def test_download_other_members_shift_is_404(client, event, assignment, other_user):
+    client.force_login(other_user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_calendar_download"), {"shift": assignment.shift_id})
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_calendar_panel_follows_event_filter(client, user, event, second_event, assignment):
+    make_assignment(second_event, user, name="Teardown", role_name="Teardown")
+    client.force_login(user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_global"), {"event": event.pk})
+    assert response.status_code == 200
+    links = response.context["calendar_links"]
+    assert links["google"].endswith(f"?event={event.pk}")
+    assert links["feed"].endswith(f"?event={event.pk}")
+    assert response.context["calendar_event"] == event
+
+
+@pytest.mark.django_db
+def test_certificates_panel_lists_each_event_once(client, user, event, assignment):
+    make_assignment(event, user, name="Teardown", role_name="Teardown")
+    with scopes_disabled():
+        application = TeamMemberApplication.objects.create(event=event, user=user, status=ApplicationStatus.ACCEPTED)
+        MemberCertificate.objects.create(application=application, file="certificate.pdf", notified_at=now())
+    client.force_login(user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_global"))
+    assert response.status_code == 200
+    assert response.context["certificate_events"] == [event]
+    certificate_url = reverse("plugins:teamshifts:my_shifts_certificate_download", kwargs={"event_id": event.pk})
+    assert response.content.decode().count(f'href="{certificate_url}"') == 1

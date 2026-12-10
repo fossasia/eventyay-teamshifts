@@ -243,8 +243,16 @@ label .optional {
 }
 
 
-.my-shifts-calendar-collapse {
+.my-shifts-calendar-collapse,
+.my-shifts-certificates-collapse {
   overflow: hidden;
+}
+
+.my-shifts-certificate-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .my-shifts-calendar-options {
@@ -254,13 +262,25 @@ label .optional {
   gap: 8px;
 }
 
-.my-shifts-cert-btn {
-  white-space: nowrap;
-}
-
 .shift-checkout-form,
 .my-shifts-drop-form {
   display: inline-block;
+}
+
+/* The calendar dropdown must overflow the table, so the table is not wrapped in .table-responsive
+   (its overflow clips the menu); the events-table card layout handles narrow screens instead. */
+.my-shifts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+@media (min-width: 992px) {
+  .my-shifts-actions {
+    flex-wrap: nowrap;
+  }
 }
 
 

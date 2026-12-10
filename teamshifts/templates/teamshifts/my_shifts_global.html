@@ -56,6 +56,13 @@
     <i class="fa fa-calendar-plus-o"></i>
     {% translate "Add to calendar" %}
   </button>
+  {% if certificate_events %}
+    <button type="button" class="btn btn-default" data-toggle="collapse" data-target="#my-shifts-certificates-panel"
+            aria-expanded="false" aria-controls="my-shifts-certificates-panel">
+      <i class="fa fa-certificate"></i>
+      {% translate "Certificates" %}
+    </button>
+  {% endif %}
 </p>
 
 <div id="my-shifts-calendar-panel" class="collapse my-shifts-calendar-collapse">
@@ -70,6 +77,13 @@
           Anyone with this link can see your shifts, so keep it private.
         {% endblocktranslate %}
       </p>
+      {% if calendar_event %}
+        <p class="text-muted">
+          {% blocktranslate trimmed with event=calendar_event.name %}
+            This link only includes your shifts for {{ event }}.
+          {% endblocktranslate %}
+        </p>
+      {% endif %}
       {% if not assignments %}
         <p class="text-muted">{% translate "You have no shifts yet. Your shifts will appear in your calendar once you sign up." %}</p>
       {% endif %}
@@ -107,9 +121,30 @@
   </div>
 </div>
 
+{% if certificate_events %}
+  <div id="my-shifts-certificates-panel" class="collapse my-shifts-certificates-collapse">
+    <div class="panel panel-default">
+      <div class="panel-heading">
+        <h3 class="panel-title"><i class="fa fa-certificate"></i> {% translate "Certificates" %}</h3>
+      </div>
+      <ul class="list-group">
+        {% for event in certificate_events %}
+          <li class="list-group-item my-shifts-certificate-item">
+            <span>{{ event.name }}</span>
+            <a href="{% url 'plugins:teamshifts:my_shifts_certificate_download' event_id=event.pk %}" class="btn btn-default btn-xs">
+              <i class="fa fa-download"></i>
+              {% translate "Download" %}
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+{% endif %}
+
 <div data-ajax-results-region>
   {% if assignments %}
-    <div class="table-responsive mt-3">
+    <div class="mt-3">
       <table class="table table-condensed table-hover events-table">
         <thead>
           <tr>
@@ -171,61 +206,53 @@
                   {% endif %}
                 </td>
                 <td class="text-right events-table__cell--no-border">
-                  {% if assignment.started_at and not assignment.ended_at and event.pk|in_set:checkout_event_ids %}
-                    <form method="post"
-                          action="{% url 'plugins:teamshifts:shift_checkout' pk=assignment.pk %}"
-                          class="shift-checkout-form">
-                      {% csrf_token %}
-                      <button type="submit" class="btn btn-warning btn-xs">
-                        <i class="fa fa-sign-out"></i>
-                        {% translate "Check out" %}
-                      </button>
-                    </form>
-                  {% elif event.pk|in_set:published_event_ids and assignment.shift.start_time > now %}
-                    <form method="post" class="my-shifts-drop-form"
-                          action="{% url 'plugins:teamshifts:public_shift_withdraw' organizer=event.organizer.slug event=event.slug pk=assignment.shift_id %}">
-                      {% csrf_token %}
-                      {% if assignment.role_id %}
-                        <input type="hidden" name="role_id" value="{{ assignment.role_id }}">
-                      {% endif %}
-                      <button type="submit" class="btn btn-danger btn-xs">
-                        <i class="fa fa-times"></i>
-                        {% translate "Drop shift" %}
-                      </button>
-                    </form>
-                  {% endif %}
-                  {% ifchanged event.pk %}
-                    {% with links=event_calendar_links|dict_get:event.pk %}
-                      <div class="btn-group">
-                        <button type="button" class="btn btn-default btn-xs dropdown-toggle" data-toggle="dropdown"
-                                aria-haspopup="true" aria-expanded="false">
-                          <i class="fa fa-calendar-plus-o"></i>
-                          {% translate "Add these shifts to calendar" %}
-                          <span class="caret"></span>
+                  <div class="my-shifts-actions">
+                    {% if assignment.started_at and not assignment.ended_at and event.pk|in_set:checkout_event_ids %}
+                      <form method="post"
+                            action="{% url 'plugins:teamshifts:shift_checkout' pk=assignment.pk %}"
+                            class="shift-checkout-form">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-warning btn-xs">
+                          <i class="fa fa-sign-out"></i>
+                          {% translate "Check out" %}
                         </button>
-                        <ul class="dropdown-menu dropdown-menu-right">
-                          <li>
-                            <a href="{{ links.google }}" target="_blank" rel="noopener noreferrer">
-                              <i class="fa fa-google"></i> {% translate "Google Calendar" %}
-                            </a>
-                          </li>
-                          <li>
-                            <a href="{{ links.webcal }}"><i class="fa fa-apple"></i> {% translate "Apple / Outlook" %}</a>
-                          </li>
-                          <li>
-                            <a href="{{ links.download }}"><i class="fa fa-download"></i> {% translate "Download .ics file" %}</a>
-                          </li>
-                        </ul>
-                      </div>
-                    {% endwith %}
-                    {% if event.pk|in_set:cert_event_ids %}
-                      <a href="{% url 'plugins:teamshifts:my_shifts_certificate_download' event_id=event.pk %}"
-                         class="btn btn-default btn-xs my-shifts-cert-btn">
-                        <i class="fa fa-download"></i>
-                        {% translate "Certificate" %}
-                      </a>
+                      </form>
+                    {% elif event.pk|in_set:published_event_ids and assignment.shift.start_time > now %}
+                      <form method="post" class="my-shifts-drop-form"
+                            action="{% url 'plugins:teamshifts:public_shift_withdraw' organizer=event.organizer.slug event=event.slug pk=assignment.shift_id %}">
+                        {% csrf_token %}
+                        {% if assignment.role_id %}
+                          <input type="hidden" name="role_id" value="{{ assignment.role_id }}">
+                        {% endif %}
+                        <button type="submit" class="btn btn-danger btn-xs">
+                          <i class="fa fa-times"></i>
+                          {% translate "Drop shift" %}
+                        </button>
+                      </form>
                     {% endif %}
-                  {% endifchanged %}
+                    {% with links=shift_calendar_links|dict_get:assignment.shift_id %}
+                      {% if links %}
+                        <div class="btn-group">
+                          <button type="button" class="btn btn-default btn-xs dropdown-toggle" data-toggle="dropdown"
+                                  aria-haspopup="true" aria-expanded="false">
+                            <i class="fa fa-calendar-plus-o"></i>
+                            {% translate "Add to calendar" %}
+                            <span class="caret"></span>
+                          </button>
+                          <ul class="dropdown-menu dropdown-menu-right">
+                            <li>
+                              <a href="{{ links.google }}" target="_blank" rel="noopener noreferrer">
+                                <i class="fa fa-google"></i> {% translate "Google Calendar" %}
+                              </a>
+                            </li>
+                            <li>
+                              <a href="{{ links.download }}"><i class="fa fa-download"></i> {% translate "Download .ics file" %}</a>
+                            </li>
+                          </ul>
+                        </div>
+                      {% endif %}
+                    {% endwith %}
+                  </div>
                 </td>
               </tr>
             {% endtimezone %}

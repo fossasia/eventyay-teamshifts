@@ -4,17 +4,19 @@
  * Markup:
  *   <tbody data-teamshifts-sort-url="...">     list to sort and the URL that saves the new order
  *     <tr data-dnd-id="...">                     one sortable row
- *       <button data-teamshifts-drag-handle>     the only place a drag can start (teamshifts/_drag_handle.html)
+ *       <button class="dragsort-handle">        the only place a drag can start: the shared
+ *                                                common/includes/drag_handle.html partial
  *
  * It reuses the SortableJS that pretixcontrol/base.html already loads and posts the same
  * {ids: [...]} JSON as before, so the reorder endpoints stay unchanged. The handle can also be moved
  * with the arrow keys, which works even when SortableJS is unavailable. Lists where sorting is
- * unavailable render no URL and disabled handles instead.
+ * unavailable render no URL and the shared partial's disabled handle (a <span>) instead.
  */
 
 const LIST_SELECTOR = "[data-teamshifts-sort-url]";
 const ROW_SELECTOR = "[data-dnd-id]";
-const HANDLE_SELECTOR = "[data-teamshifts-drag-handle]";
+// The enabled shared handle is a <button>; its disabled variant is a <span> and never starts a drag.
+const HANDLE_SELECTOR = "button.dragsort-handle";
 const ANIMATION_MS = 300; // vue-slicksort's default transition, as used by Rooms & Stages.
 const REQUEST_TIMEOUT_MS = 15000;
 
@@ -147,6 +149,7 @@ async function runSaves(state) {
             state.sendingIds = ids;
             list.setAttribute("aria-busy", "true");
             const result = await postOrder(list.dataset.teamshiftsSortUrl, ids);
+            state.lastSaveSettledAt = performance.now();
             list.removeAttribute("aria-busy");
             state.sendingIds = null;
 
@@ -181,13 +184,29 @@ function saveOrder(list) {
     return state.running;
 }
 
+// Whether `list`, a replacement loaded by list_sorting.js, may have been read from the server before the
+// last save finished, so that it can show the order from before that save. list_sorting.js records when
+// it started loading the list; a list without that record is treated as possibly outdated.
+function mayPredateLastSave(list, state) {
+    if (state.lastSaveSettledAt === null) return false;
+    const fetchStartedAt = Number(list.dataset.fetchStartedAt);
+    return !(fetchStartedAt > state.lastSaveSettledAt);
+}
+
 // Makes `list` the list that the saves for its URL read from. A list that replaces one with saves still
 // pending is shown in the order those saves are sending.
 function adoptList(list) {
     const url = list.dataset.teamshiftsSortUrl;
     const state = saveStates.get(url);
     if (!state) {
-        const created = { list, savedIds: getIds(list), sendingIds: null, dirty: false, running: null };
+        const created = {
+            list,
+            savedIds: getIds(list),
+            sendingIds: null,
+            dirty: false,
+            running: null,
+            lastSaveSettledAt: null,
+        };
         saveStates.set(url, created);
         return created;
     }
@@ -197,7 +216,15 @@ function adoptList(list) {
         if (pendingIds && haveSameRows(pendingIds, getIds(list))) {
             restoreOrder(list, pendingIds);
         } else if (!state.running) {
-            state.savedIds = getIds(list);
+            if (!mayPredateLastSave(list, state)) {
+                state.savedIds = getIds(list);
+            } else if (state.savedIds && haveSameRows(state.savedIds, getIds(list))) {
+                // An outdated response must not become the saved order: show the order the last save stored.
+                restoreOrder(list, state.savedIds);
+            } else {
+                // The rows changed as well, so the saved order is unknown until the page is reloaded.
+                state.savedIds = null;
+            }
         }
     }
     return state;
@@ -247,6 +274,9 @@ function createPointerSorting(list) {
 
     window.Sortable.create(list, {
         handle: HANDLE_SELECTOR,
+        // The shared handle is draggable="true" for orga/js/dragsort.js. A native drag would stop the
+        // pointer events that fallback dragging needs, so SortableJS turns it off when a drag begins.
+        ignore: `a, img, ${HANDLE_SELECTOR}`,
         draggable: ROW_SELECTOR,
         direction: "vertical",
         animation: reduceMotion ? 0 : ANIMATION_MS,
@@ -270,6 +300,9 @@ export function initDragSort(root = document) {
         if (initializedLists.has(list)) return;
         initializedLists.add(list);
         adoptList(list);
+        list.querySelectorAll(HANDLE_SELECTOR).forEach((handle) => {
+            handle.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown");
+        });
         // Keyboard sorting needs only the list state above; dragging with the pointer needs SortableJS.
         if (typeof window.Sortable !== "undefined") createPointerSorting(list);
     });

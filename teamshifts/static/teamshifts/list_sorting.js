@@ -3,6 +3,7 @@ export function setupAjaxSorting(onUpdate) {
 
     async function updateList(url, pushHistory = false, fallback = () => window.location.reload()) {
         const requestId = ++latestRequest;
+        const fetchStartedAt = performance.now();
         const currentList = document.querySelector("[data-teamshifts-list]");
 
         if (currentList) {
@@ -46,6 +47,10 @@ export function setupAjaxSorting(onUpdate) {
                     ? new URL(activeElement.href).searchParams.get("sort")
                     : null;
 
+            // drag_sort.js compares this with its last save, so an older response cannot replace a newer saved order.
+            updatedList.querySelectorAll("[data-teamshifts-sort-url]").forEach((list) => {
+                list.dataset.fetchStartedAt = String(fetchStartedAt);
+            });
             currentList.replaceWith(updatedList);
 
             if (restoreFocus) {

@@ -24,20 +24,21 @@
                 <table class="table table-sm cfp-option-table">
                     <thead>
                         <tr>
-                            <th class="teamshifts-drag-col"><span class="sr-only">{% trans "Order" %}</span></th>
+                            <th class="dragsort-handle-column"><span class="sr-only">{% trans "Order" %}</span></th>
                             <th>{% trans "Field" %}</th>
                             <th class="text-center">{% trans "Active" %}</th>
                             <th class="text-center">{% trans "Required" %}</th>
                             <th class="action-col-2"></th>
                         </tr>
                     </thead>
+                    {% trans "Drag to reorder, or use the arrow keys" as reorder_title %}
                     <tbody data-teamshifts-sort-url="{% url 'plugins:teamshifts:question_reorder' organizer=request.organizer.slug event=request.event.slug %}">
                         {% for row in unified_rows %}
                             {% if row.kind == 'builtin' %}
                                 <tr data-dnd-id="{{ row.key }}">
-                                    <td class="teamshifts-drag-cell">
+                                    <td class="dragsort-handle-column">
                                         {% blocktrans trimmed with name=row.label asvar move_label %}Move {{ name }}{% endblocktrans %}
-                                        {% include "teamshifts/_drag_handle.html" with label=move_label %}
+                                        {% include "common/includes/drag_handle.html" with label=move_label title=reorder_title %}
                                     </td>
                                     <th>{{ row.label }}</th>
                                     {% if row.locked %}
@@ -82,9 +83,9 @@
                             {% else %}
                                 {% with q=row.question %}
                                     <tr data-dnd-id="{{ q.pk }}">
-                                        <td class="teamshifts-drag-cell">
+                                        <td class="dragsort-handle-column">
                                             {% blocktrans trimmed with name=q.question asvar move_label %}Move {{ name }}{% endblocktrans %}
-                                            {% include "teamshifts/_drag_handle.html" with label=move_label %}
+                                            {% include "common/includes/drag_handle.html" with label=move_label title=reorder_title %}
                                         </td>
                                         <td>
                                             <a href="{% url 'plugins:teamshifts:question_edit' organizer=request.organizer.slug event=request.event.slug pk=q.pk %}">

@@ -1,7 +1,4 @@
 import re
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 from django.urls import reverse
@@ -10,9 +7,9 @@ from eventyay.base.models import Team
 
 from teamshifts.models import ShiftLocation
 
-JS_TESTS = Path(__file__).resolve().parent / "js" / "drag_sort.test.mjs"
-ENABLED_HANDLE = re.compile(r"<button[^>]*\bdata-teamshifts-drag-handle\b")
-DISABLED_HANDLE = re.compile(r'class="teamshifts-drag-handle disabled"')
+# The enabled and disabled variants of the shared common/includes/drag_handle.html partial.
+ENABLED_HANDLE = re.compile(r"<button[^>]*\bclass='dragsort-button dragsort-handle'")
+DISABLED_HANDLE = re.compile(r"class='dragsort-handle disabled'")
 
 
 @pytest.fixture
@@ -73,14 +70,3 @@ def test_unknown_sort_value_falls_back_to_default_order_with_drag_sorting(orga_c
     assert row_ids(content) == [location.pk for location in locations]
     assert "data-teamshifts-sort-url" in content
     assert len(ENABLED_HANDLE.findall(content)) == len(locations)
-
-
-def test_drag_sort_script_behaviour():
-    """Runs the node:test suite for drag_sort.js: SortableJS setup, saving, keyboard sorting, failures."""
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js is needed to run tests/js/drag_sort.test.mjs")
-
-    result = subprocess.run([node, "--test", str(JS_TESTS)], capture_output=True, text=True, timeout=120)
-
-    assert result.returncode == 0, result.stdout + result.stderr

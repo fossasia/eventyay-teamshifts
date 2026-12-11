@@ -78,6 +78,7 @@
       {% url "plugins:teamshifts:location_reorder" organizer=request.organizer.slug event=request.event.slug as reorder_url %}
     {% endif %}
     {% trans "Drag-and-drop reordering is unavailable while custom sorting or filtering is active." as reorder_disabled_label %}
+    {% trans "Drag to reorder, or use the arrow keys" as reorder_title %}
     <div class='table-responsive'>
       {% if not reorder_url %}
         <div class="alert alert-info">
@@ -90,7 +91,7 @@
       <table class='table table-hover table-quotas'>
         <thead>
           <tr>
-            <th class='teamshifts-drag-col'><span class='sr-only'>{% trans "Order" %}</span></th>
+            <th class='dragsort-handle-column'><span class='sr-only'>{% trans "Order" %}</span></th>
             {% trans "Name" as location_name_label %}
             <th aria-sort="{% if current_ordering == 'name' %}ascending{% elif current_ordering == '-name' %}descending{% else %}none{% endif %}">{% include "teamshifts/_sort_header.html" with label=location_name_label field="name" current_ordering=current_ordering %}</th>
             {% trans "Source" as source_label %}
@@ -102,16 +103,16 @@
         <tbody{% if reorder_url %} data-teamshifts-sort-url='{{ reorder_url }}'{% endif %}>
           {% for location in locations %}
             <tr data-dnd-id='{{ location.pk }}'>
-              <td class='teamshifts-drag-cell'>
+              <td class='dragsort-handle-column'>
                 {% if reorder_url %}
                   {% if location.is_from_talks and location.linked_room %}
                     {% blocktrans trimmed with name=location.linked_room.name asvar move_label %}Move {{ name }}{% endblocktrans %}
                   {% else %}
                     {% blocktrans trimmed with name=location.name asvar move_label %}Move {{ name }}{% endblocktrans %}
                   {% endif %}
-                  {% include "teamshifts/_drag_handle.html" with label=move_label %}
+                  {% include "common/includes/drag_handle.html" with label=move_label title=reorder_title %}
                 {% else %}
-                  {% include "teamshifts/_drag_handle.html" with disabled=True disabled_label=reorder_disabled_label %}
+                  {% include "common/includes/drag_handle.html" with disabled=True disabled_label=reorder_disabled_label %}
                 {% endif %}
               </td>
               <td>

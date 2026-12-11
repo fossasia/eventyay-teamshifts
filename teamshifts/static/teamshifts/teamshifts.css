@@ -571,11 +571,24 @@ label .optional {
     }
 
     .schedule-editor-container #schedule-action-wrapper {
+        position: relative;
         flex-wrap: wrap;
         gap: 6px;
         width: 100%;
         justify-content: flex-end;
         white-space: normal;
+    }
+
+    .schedule-editor-container #schedule-action-wrapper #schedule-timezone-mount,
+    .schedule-editor-container #schedule-action-wrapper .schedule-timezone-selector {
+        position: static;
+    }
+
+    .schedule-editor-container #schedule-action-wrapper .timezone-dropdown-menu {
+        left: 0;
+        right: 0;
+        margin-inline: auto;
+        max-width: calc(100% - 16px);
     }
 
     .schedule-editor-container #schedule-action-wrapper > * {

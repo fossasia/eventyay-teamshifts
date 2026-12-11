@@ -579,12 +579,12 @@ label .optional {
         white-space: normal;
     }
 
-    #schedule-action-wrapper #schedule-timezone-mount,
-    #schedule-action-wrapper .schedule-timezone-selector {
+    .schedule-editor-container #schedule-action-wrapper #schedule-timezone-mount,
+    .schedule-editor-container #schedule-action-wrapper .schedule-timezone-selector {
         position: static;
     }
 
-    #schedule-action-wrapper .timezone-dropdown-menu {
+    .schedule-editor-container #schedule-action-wrapper .timezone-dropdown-menu {
         left: 0;
         right: 0;
         margin-inline: auto;
@@ -685,7 +685,7 @@ label .optional {
     .teamshifts-sent-table th,
     .teamshifts-sent-table td {
         vertical-align: middle;
-    } 
+    }
 }
 
 /*

@@ -688,3 +688,48 @@ label .optional {
 .ts-wrap-cell {
     overflow-wrap: anywhere;
 }
+
+/*
+ * Drag-and-drop sorting of locations and application form fields (drag_sort.js). The handle and its
+ * column come from the shared common/includes/drag_handle.html and _drag_handle.css, which do not style
+ * SortableJS's drag states; these rules do: a floating row with a shadow while dragging, like
+ * Video -> Rooms & Stages.
+ */
+
+/* Bootstrap's `.table > tbody > tr > td` outranks the shared .dragsort-handle-column; keep its centring. */
+.table > thead > tr > th.dragsort-handle-column,
+.table > tbody > tr > td.dragsort-handle-column {
+    vertical-align: middle;
+}
+
+/* The gap the dragged row leaves in the list. */
+[data-teamshifts-sort-url] > tr.teamshifts-sort-placeholder > td,
+[data-teamshifts-sort-url] > tr.teamshifts-sort-placeholder > th {
+    background-color: #fafafa;
+}
+
+[data-teamshifts-sort-url] > tr.teamshifts-sort-placeholder > * > * {
+    visibility: hidden;
+}
+
+/* The floating copy of the row that follows the pointer. */
+[data-teamshifts-sort-url] > tr.teamshifts-sort-helper {
+    background-color: #ffffff;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+    opacity: 1 !important;
+}
+
+[data-teamshifts-sort-url] > tr.teamshifts-sort-helper > td,
+[data-teamshifts-sort-url] > tr.teamshifts-sort-helper > th {
+    background-color: #ffffff;
+    border-top: 0;
+}
+
+[data-teamshifts-sort-url] > tr.teamshifts-sort-helper > * > * {
+    visibility: visible;
+}
+
+body.teamshifts-sorting,
+body.teamshifts-sorting * {
+    cursor: grabbing !important;
+}

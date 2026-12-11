@@ -691,18 +691,15 @@ label .optional {
 
 /*
  * Drag-and-drop sorting of locations and application form fields (drag_sort.js). The handle and its
- * column come from the shared common/includes/drag_handle.html and _drag_handle.css; these rules style
- * only the SortableJS row states: a floating row with a shadow while dragging, like Video -> Rooms & Stages.
+ * column come from the shared common/includes/drag_handle.html and _drag_handle.css, which do not style
+ * SortableJS's drag states; these rules do: a floating row with a shadow while dragging, like
+ * Video -> Rooms & Stages.
  */
 
 /* Bootstrap's `.table > tbody > tr > td` outranks the shared .dragsort-handle-column; keep its centring. */
 .table > thead > tr > th.dragsort-handle-column,
 .table > tbody > tr > td.dragsort-handle-column {
     vertical-align: middle;
-}
-[data-teamshifts-sort-url] > tr:hover > td,
-[data-teamshifts-sort-url] > tr:hover > th {
-    background-color: #f5f5f5;
 }
 
 /* The gap the dragged row leaves in the list. */

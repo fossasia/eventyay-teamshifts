@@ -1,12 +1,13 @@
-import { initDragSort } from "./drag_sort.js";
+import { destroyDragSort, initDragSort } from "./drag_sort.js";
 import { setupAjaxSorting } from "./list_sorting.js";
 
 function gettext(msgid) {
     return typeof window.gettext === "function" ? window.gettext(msgid) : msgid;
 }
 
-// The list is replaced after an AJAX sort, so drag-and-drop is set up again for the new rows.
-setupAjaxSorting(() => initDragSort());
+// The list is replaced after an AJAX sort: drag-and-drop is removed from the old rows and set up again
+// for the new ones.
+setupAjaxSorting(() => initDragSort(), destroyDragSort);
 document.addEventListener("DOMContentLoaded", () => {
     const selectAll = document.getElementById("select-all-rooms");
     if (!selectAll) return;

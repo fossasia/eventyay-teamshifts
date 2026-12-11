@@ -308,5 +308,14 @@ export function initDragSort(root = document) {
     });
 }
 
+// Detaches SortableJS from the lists inside `root` before list_sorting.js replaces them; SortableJS keeps
+// every list it sorts in a global registry, so replaced lists would otherwise stay in memory. The save state
+// stays, as it is kept per URL. A drag still in progress ends here and saves from the outgoing list, and
+// adoptList then shows that order in the replacement.
+export function destroyDragSort(root) {
+    if (typeof window.Sortable === "undefined") return;
+    root.querySelectorAll(LIST_SELECTOR).forEach((list) => window.Sortable.get(list)?.destroy());
+}
+
 document.addEventListener("keydown", moveWithKeyboard);
 initDragSort();

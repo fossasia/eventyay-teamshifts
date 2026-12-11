@@ -1,4 +1,5 @@
-export function setupAjaxSorting(onUpdate) {
+// `beforeReplace` receives the current list just before the updated one replaces it.
+export function setupAjaxSorting(onUpdate, beforeReplace = () => {}) {
     let latestRequest = 0;
 
     async function updateList(url, pushHistory = false, fallback = () => window.location.reload()) {
@@ -51,6 +52,7 @@ export function setupAjaxSorting(onUpdate) {
             updatedList.querySelectorAll("[data-teamshifts-sort-url]").forEach((list) => {
                 list.dataset.fetchStartedAt = String(fetchStartedAt);
             });
+            beforeReplace(currentList);
             currentList.replaceWith(updatedList);
 
             if (restoreFocus) {

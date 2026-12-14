@@ -263,6 +263,56 @@ label .optional {
   display: inline-block;
 }
 
+@media (max-width: 767px) {
+  .my-shifts-table-wrapper {
+    border: 0;
+    overflow: visible;
+  }
+
+  table.my-shifts-table,
+  table.my-shifts-table > tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .my-shifts-table-wrapper > table.my-shifts-table > tbody > tr > td {
+    display: flex;
+    white-space: normal;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .my-shifts-table-wrapper > table.my-shifts-table > tbody > tr > td.event-name-col {
+    display: block;
+    padding-right: 5px;
+  }
+
+  .my-shifts-table-wrapper > table.my-shifts-table > tbody > tr > td.events-table__cell--no-border {
+    justify-content: flex-end;
+    gap: 6px;
+    padding-top: 10px;
+  }
+
+  .my-shifts-table-wrapper > table.my-shifts-table > tbody > tr > td.events-table__cell--no-border::before {
+    display: none;
+  }
+
+  .my-shifts-table-wrapper > table.my-shifts-table > tbody > tr > td.events-table__cell--no-border .btn {
+    white-space: normal;
+    max-width: 100%;
+  }
+
+  .my-shifts-table-wrapper > table.my-shifts-table > tbody > tr > td .label {
+    display: inline-block;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
 
 .richtext-preview,
 .mail-preview {
@@ -571,11 +621,24 @@ label .optional {
     }
 
     .schedule-editor-container #schedule-action-wrapper {
+        position: relative;
         flex-wrap: wrap;
         gap: 6px;
         width: 100%;
         justify-content: flex-end;
         white-space: normal;
+    }
+
+    .schedule-editor-container #schedule-action-wrapper #schedule-timezone-mount,
+    .schedule-editor-container #schedule-action-wrapper .schedule-timezone-selector {
+        position: static;
+    }
+
+    .schedule-editor-container #schedule-action-wrapper .timezone-dropdown-menu {
+        left: 0;
+        right: 0;
+        margin-inline: auto;
+        max-width: calc(100% - 16px);
     }
 
     .schedule-editor-container #schedule-action-wrapper > * {
@@ -673,4 +736,18 @@ label .optional {
     .teamshifts-sent-table td {
         vertical-align: middle;
     }
+}
+
+/*
+ * The sort arrows follow the label with no space in between, so they always stay on the line of the
+ * label's last word and a column's two arrows are never split.
+ */
+.list-sort {
+    white-space: nowrap;
+    margin-left: 4px;
+}
+
+/* A long name or email address wraps instead of making the Members table wider than the page. */
+.ts-wrap-cell {
+    overflow-wrap: anywhere;
 }

@@ -399,14 +399,23 @@ class TeamRoleListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, Sor
     def post(self, request, *args, **kwargs):
         if not has_teamshifts_permission(request.user, request.organizer, request.event, "can_teamshifts_create_roles", request=request):
             raise PermissionDenied(_("You do not have permission to create roles."))
-        form = TeamRoleForm(request.POST)
-        if form.is_valid():
-            role = form.save(commit=False)
-            role.event = request.event
-            with scope(event=request.event):
-                role.save()
-            messages.success(request, _("Role '%s' created.") % role.name)
-            return redirect("plugins:teamshifts:roles", organizer=request.organizer.slug, event=request.event.slug)
+        with scope(event=request.event):
+            form = TeamRoleForm(request.POST)
+            form.instance.event = request.event
+            if form.is_valid():
+                role = form.save(commit=False)
+                role.event = request.event
+                try:
+                    with transaction.atomic():
+                        role.save()
+                except IntegrityError:
+                    if TeamRole.objects.filter(event=request.event, name=role.name).exists():
+                        form.add_error("name", _("A role with this name already exists for this event."))
+                    else:
+                        raise
+                else:
+                    messages.success(request, _("Role '%s' created.") % role.name)
+                    return redirect("plugins:teamshifts:roles", organizer=request.organizer.slug, event=request.event.slug)
         with scope(event=request.event):
             ordering = request.GET.get("sort", "")
             sort_field = ordering[1:] if ordering.startswith("-") else ordering

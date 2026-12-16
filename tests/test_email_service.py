@@ -1,8 +1,10 @@
 import datetime
+import uuid
 from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
+from django.db import IntegrityError
 from django.utils.timezone import now
 from django_scopes import scope
 
@@ -206,3 +208,108 @@ def test_dispatch_scheduled_emails_enqueues_due_queues(event):
 
     enqueued_queue_ids = {call.args[1] for call in mock_task.delay.call_args_list}
     assert enqueued_queue_ids == {q1.pk, q2.pk}
+
+
+@pytest.mark.django_db
+def test_queue_email_duplicate_submission_is_not_dispatched_twice(event, accepted_user):
+    submission_key = uuid.uuid4()
+
+    with patch("teamshifts.services.email._dispatch") as mock_dispatch:
+        queue = queue_email(
+            event,
+            "First subject",
+            "First message",
+            [accepted_user],
+            submission_key=submission_key,
+        )
+
+        with scope(event=event):
+            queue.refresh_from_db()
+        assert queue.sent_at is None
+
+        duplicate = queue_email(
+            event,
+            "Changed subject",
+            "Changed message",
+            [],
+            submission_key=submission_key,
+        )
+
+    assert duplicate.pk == queue.pk
+    mock_dispatch.assert_called_once_with(event.pk, queue.pk, eta=None)
+
+    with scope(event=event):
+        queue.refresh_from_db()
+        recipients = list(TeamShiftsEmailQueueRecipient.objects.filter(queue=queue))
+
+    assert queue.subject == "First subject"
+    assert len(recipients) == 1
+    assert recipients[0].email == accepted_user.email
+
+
+@pytest.mark.django_db
+def test_queue_email_existing_draft_is_updated_and_dispatched(event, accepted_user):
+    submission_key = uuid.uuid4()
+
+    with patch("teamshifts.services.email._dispatch") as mock_dispatch:
+        draft = queue_email(
+            event,
+            "Draft subject",
+            "Draft message",
+            [],
+            submission_key=submission_key,
+            is_draft=True,
+        )
+
+        sent = queue_email(
+            event,
+            "Final subject",
+            "Final message",
+            [accepted_user],
+            submission_key=submission_key,
+            is_draft=False,
+        )
+
+    assert sent.pk == draft.pk
+    mock_dispatch.assert_called_once_with(event.pk, draft.pk, eta=None)
+
+    with scope(event=event):
+        draft.refresh_from_db()
+        recipients = list(TeamShiftsEmailQueueRecipient.objects.filter(queue=draft))
+
+    assert draft.subject == "Final subject"
+    assert draft.message == "Final message"
+    assert draft.is_draft is False
+    assert len(recipients) == 1
+    assert recipients[0].email == accepted_user.email
+
+
+@pytest.mark.django_db
+def test_queue_email_recovers_from_submission_key_integrity_error(event, accepted_user):
+    submission_key = uuid.uuid4()
+    existing = queue_email(
+        event,
+        "Existing subject",
+        "Existing message",
+        [accepted_user],
+        submission_key=submission_key,
+        dispatch=False,
+    )
+
+    with (
+        patch(
+            "teamshifts.services.email.TeamShiftsEmailQueue.objects.get_or_create",
+            side_effect=IntegrityError,
+        ),
+        patch("teamshifts.services.email._dispatch") as mock_dispatch,
+    ):
+        result = queue_email(
+            event,
+            "Duplicate subject",
+            "Duplicate message",
+            [],
+            submission_key=submission_key,
+        )
+
+    assert result.pk == existing.pk
+    mock_dispatch.assert_not_called()

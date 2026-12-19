@@ -15,16 +15,8 @@ from .models import CertificateSettings
 
 CERTIFICATE_PLACEHOLDERS = (
     ("event_logo", _("Event logo"), ""),
-    ("certificate_title", _("Certificate title"), "Certificate of Appreciation"),
-    ("certificate_intro", _("Intro line"), "presents this"),
     ("member_name", _("Member name"), "Jane Member"),
     ("member_email", _("Member email"), "jane@example.com"),
-    ("certificate_body_line1", _("Body text (line 1)"), "For your dedication and outstanding contributions at"),
-    (
-        "certificate_body_line2",
-        _("Body text (line 2)"),
-        "the Sample Event, held from 1 Jan to 3 Jan 2026, in Berlin, Germany.",
-    ),
     ("event_name", _("Event name"), "Sample Event"),
     ("event_dates", _("Event dates (combined)"), "1\u20133 January 2026"),
     ("event_date_from", _("Event start date"), "1 January 2026"),
@@ -75,8 +67,8 @@ DEFAULT_CERTIFICATE_LAYOUT = [
         "bold": False,
         "italic": False,
         "width": "260.00",
-        "content": "certificate_intro",
-        "text": "presents this",
+        "content": "other",
+        "text": _("presents this"),
         "align": "center",
     },
     {
@@ -89,8 +81,8 @@ DEFAULT_CERTIFICATE_LAYOUT = [
         "bold": True,
         "italic": False,
         "width": "320.00",
-        "content": "certificate_title",
-        "text": "Certificate of Appreciation",
+        "content": "other",
+        "text": _("Certificate of Appreciation"),
         "align": "center",
     },
     {
@@ -104,7 +96,7 @@ DEFAULT_CERTIFICATE_LAYOUT = [
         "italic": False,
         "width": "260.00",
         "content": "other",
-        "text": "to",
+        "text": _("to"),
         "align": "center",
     },
     {
@@ -117,8 +109,8 @@ DEFAULT_CERTIFICATE_LAYOUT = [
         "bold": True,
         "italic": False,
         "width": "260.00",
-        "content": "member_name",
-        "text": "Jane Member",
+        "content": "other",
+        "text": "{member_name}",
         "align": "center",
     },
     {
@@ -131,8 +123,8 @@ DEFAULT_CERTIFICATE_LAYOUT = [
         "bold": False,
         "italic": False,
         "width": "260.00",
-        "content": "certificate_body_line1",
-        "text": "For your dedication and outstanding contributions at",
+        "content": "other",
+        "text": _("For your dedication and outstanding contributions at"),
         "align": "center",
     },
     {
@@ -145,8 +137,8 @@ DEFAULT_CERTIFICATE_LAYOUT = [
         "bold": False,
         "italic": False,
         "width": "280.00",
-        "content": "certificate_body_line2",
-        "text": "the Sample Event, held from 1 Jan to 3 Jan 2026, in Berlin, Germany.",
+        "content": "other",
+        "text": _("the {event_name}, held from {event_date_from} to {event_date_to}, in {event_location}."),
         "align": "center",
     },
     {
@@ -159,8 +151,8 @@ DEFAULT_CERTIFICATE_LAYOUT = [
         "bold": False,
         "italic": False,
         "width": "140.00",
-        "content": "issued_date",
-        "text": "Date Issued: 24 August 2026",
+        "content": "other",
+        "text": _("Date Issued: {issued_date}"),
         "align": "center",
     },
 ]
@@ -175,21 +167,9 @@ def editor_image_variables():
 
 
 def preview_context(event):
-    from django.utils.translation import gettext
-
     location = str(event.location) if event.location else "Berlin, Germany"
     event_color = getattr(event, "visible_primary_color", None)
     return {
-        "certificate_title": gettext("Certificate of Appreciation"),
-        "certificate_intro": gettext("presents this"),
-        "certificate_body_line1": gettext("For your dedication and outstanding contributions at"),
-        "certificate_body_line2": gettext("the %(event_name)s, held from %(date_from)s to %(date_to)s, in %(location)s.")
-        % {
-            "event_name": str(event.name),
-            "date_from": format_event_date_from(event),
-            "date_to": format_event_date_to(event),
-            "location": location,
-        },
         "member_name": "Jane Member",
         "member_email": "jane@example.com",
         "event_name": str(event.name),
@@ -201,7 +181,7 @@ def preview_context(event):
         "completed_shift_count": "2",
         "assigned_shift_count": "3",
         "roles": "Registration, Info desk",
-        "issued_date": gettext("Date Issued: %(date)s") % {"date": "24 August 2026"},
+        "issued_date": "24 August 2026",
         "_event_color": event_color,
     }
 
@@ -224,7 +204,7 @@ def format_event_date_to(event):
 
 
 def default_layout():
-    return json.loads(json.dumps(DEFAULT_CERTIFICATE_LAYOUT))
+    return json.loads(json.dumps(DEFAULT_CERTIFICATE_LAYOUT, default=str))
 
 
 def layout_is_initial_overlay(layout_json: str) -> bool:
@@ -316,8 +296,14 @@ class CertificateRenderer(Renderer):
         if not content:
             return ""
         if content == "other":
-            return o.get("text") or ""
+            return self._resolve_layout_text_placeholders(o.get("text") or "", op, order, self.event)
         return str(self.context.get(content, ""))
+
+    def _evaluate_layout_variable(self, key, op, order, ev):
+        key = key.strip()
+        if key.startswith("_"):
+            return ""
+        return str(self.context.get(key, ""))
 
     def _get_ev(self, op, order):
         return self.event
@@ -362,12 +348,9 @@ class CertificateRenderer(Renderer):
         for obj in self.layout:
             if obj.get("type") not in allowed:
                 continue
-            if (
-                color_rgba
-                and obj.get("type") == "textarea"
-                and obj.get("content") in ("certificate_title", "member_name")
-                and (not obj.get("color") or obj.get("color") == NAVY)
-            ):
+            # The default title and member name use NAVY; older layouts may leave the member name color unset.
+            uses_default_color = obj.get("color") == NAVY or (not obj.get("color") and obj.get("content") == "member_name")
+            if color_rgba and obj.get("type") == "textarea" and uses_default_color:
                 layout.append({**obj, "color": color_rgba})
             else:
                 layout.append(obj)

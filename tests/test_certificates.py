@@ -177,95 +177,121 @@ def test_application_context_event_color(event, application):
         assert ctx["_event_color"] == event.visible_primary_color
 
 
-@pytest.mark.django_db
-def test_certificate_renderer_applies_event_color_to_default_layout(event):
+def _by_text(objects, text):
+    return next(o for o in objects if o.get("text") == text)
+
+
+def _draw_textareas(renderer):
     from unittest.mock import MagicMock
 
+    drawn_objects = []
+    renderer._draw_textarea = MagicMock(side_effect=lambda c, op, order, o: drawn_objects.append(o))
+    renderer._draw_imagearea = MagicMock()
+    renderer._draw_poweredby = MagicMock()
+    renderer.draw_page(MagicMock(), show_page=False)
+    return drawn_objects
+
+
+@pytest.mark.django_db
+def test_certificate_renderer_applies_event_color_to_default_layout(event):
     from teamshifts.pdf import CertificateRenderer, default_layout, hex_to_rgba
 
     with scope(event=event, organizer=event.organizer):
         event_color = "#c0392b"
-        ctx = {"_event_color": event_color}
-        layout = default_layout()
-        renderer = CertificateRenderer(event, layout, None, ctx)
-
-        drawn_objects = []
-        renderer._draw_textarea = MagicMock(side_effect=lambda c, op, order, o: drawn_objects.append(o))
-        renderer._draw_imagearea = MagicMock()
-        renderer._draw_poweredby = MagicMock()
-
-        canvas = MagicMock()
-        renderer.draw_page(canvas, show_page=False)
+        renderer = CertificateRenderer(event, default_layout(), None, {"_event_color": event_color})
+        drawn_objects = _draw_textareas(renderer)
 
         expected_color = hex_to_rgba(event_color)
-        title_obj = next(o for o in drawn_objects if o.get("content") == "certificate_title")
-        member_obj = next(o for o in drawn_objects if o.get("content") == "member_name")
-        intro_obj = next(o for o in drawn_objects if o.get("content") == "certificate_intro")
-
-        assert title_obj["color"] == expected_color
-        assert member_obj["color"] == expected_color
+        assert _by_text(drawn_objects, "Certificate of Appreciation")["color"] == expected_color
+        assert _by_text(drawn_objects, "{member_name}")["color"] == expected_color
         # Non-title/member object retains its original color
-        assert intro_obj["color"] == [107, 107, 107, 1]
+        assert _by_text(drawn_objects, "presents this")["color"] == [107, 107, 107, 1]
+
+
+@pytest.mark.django_db
+def test_certificate_renderer_applies_event_color_to_member_name_field_without_color(event):
+    from teamshifts.pdf import CertificateRenderer, hex_to_rgba
+
+    with scope(event=event, organizer=event.organizer):
+        layout = [
+            {"type": "textarea", "content": "member_name"},
+            {"type": "textarea", "content": "event_name"},
+        ]
+        renderer = CertificateRenderer(event, layout, None, {"_event_color": "#c0392b"})
+        drawn_objects = _draw_textareas(renderer)
+
+        assert drawn_objects[0]["color"] == hex_to_rgba("#c0392b")
+        assert "color" not in drawn_objects[1]
 
 
 @pytest.mark.django_db
 def test_certificate_renderer_preserves_custom_color_and_does_not_mutate(event):
-    from unittest.mock import MagicMock
-
     from teamshifts.pdf import CertificateRenderer, default_layout, hex_to_rgba
 
     with scope(event=event, organizer=event.organizer):
         event_color = "#c0392b"
-        ctx = {"_event_color": event_color}
         layout = default_layout()
 
-        # Set custom color for certificate_title in the input layout
         custom_green = [0, 255, 0, 1]
-        for obj in layout:
-            if obj.get("content") == "certificate_title":
-                obj["color"] = list(custom_green)
+        _by_text(layout, "Certificate of Appreciation")["color"] = list(custom_green)
+        original_member_color = list(_by_text(layout, "{member_name}")["color"])
 
-        # Snapshot of input layout to test immutability
-        original_title_color = list(next(o for o in layout if o.get("content") == "certificate_title")["color"])
-        original_member_color = list(next(o for o in layout if o.get("content") == "member_name")["color"])
+        renderer = CertificateRenderer(event, layout, None, {"_event_color": event_color})
+        drawn_objects = _draw_textareas(renderer)
 
-        renderer = CertificateRenderer(event, layout, None, ctx)
-        drawn_objects = []
-        renderer._draw_textarea = MagicMock(side_effect=lambda c, op, order, o: drawn_objects.append(o))
-        renderer._draw_imagearea = MagicMock()
-        renderer._draw_poweredby = MagicMock()
-
-        canvas = MagicMock()
-        renderer.draw_page(canvas, show_page=False)
-
-        title_obj = next(o for o in drawn_objects if o.get("content") == "certificate_title")
-        member_obj = next(o for o in drawn_objects if o.get("content") == "member_name")
-        intro_obj = next(o for o in drawn_objects if o.get("content") == "certificate_intro")
-
-        # Custom color on certificate_title is preserved; default NAVY member_name receives event color
-        assert title_obj["color"] == custom_green
-        assert member_obj["color"] == hex_to_rgba(event_color)
-        # Non-title/member object retains its original color
-        assert intro_obj["color"] == [107, 107, 107, 1]
+        # Custom title color is preserved; the default NAVY member name receives the event color
+        assert _by_text(drawn_objects, "Certificate of Appreciation")["color"] == custom_green
+        assert _by_text(drawn_objects, "{member_name}")["color"] == hex_to_rgba(event_color)
+        assert _by_text(drawn_objects, "presents this")["color"] == [107, 107, 107, 1]
 
         # Input layout dicts must NOT have been mutated in place
-        assert next(o for o in layout if o.get("content") == "certificate_title")["color"] == original_title_color
-        assert next(o for o in layout if o.get("content") == "member_name")["color"] == original_member_color
+        assert _by_text(layout, "Certificate of Appreciation")["color"] == custom_green
+        assert _by_text(layout, "{member_name}")["color"] == original_member_color
 
 
 @pytest.mark.django_db
-def test_get_certificate_settings_preserves_custom_layout(event):
-    import json
+def test_certificate_renderer_fills_placeholders_in_custom_text(event):
+    from teamshifts.pdf import CertificateRenderer
 
+    with scope(event=event, organizer=event.organizer):
+        renderer = CertificateRenderer(event, [], None, {"member_name": "Jane Member", "event_name": "FOSSASIA Summit", "_event_color": "#c0392b"})
+
+        def text(value):
+            return renderer._get_text_content(None, None, {"type": "textarea", "content": "other", "text": value})
+
+        assert text("Thank you, { member_name }, for helping at {event_name}!") == "Thank you, Jane Member, for helping at FOSSASIA Summit!"
+        assert text("Plain text") == "Plain text"
+        # Unknown and internal keys render empty, like ticket layouts
+        assert text("[{unknown}][{_event_color}]") == "[][]"
+        # Selected fields keep working for existing layouts
+        assert renderer._get_text_content(None, None, {"type": "textarea", "content": "member_name"}) == "Jane Member"
+
+
+@pytest.mark.django_db
+def test_default_layout_renders_member_data(event, application):
+    from teamshifts.pdf import CertificateRenderer, default_layout
+    from teamshifts.services.certificates import application_context
+
+    with scope(event=event, organizer=event.organizer):
+        context = application_context(application)
+        renderer = CertificateRenderer(event, default_layout(), None, context)
+        texts = [renderer._get_text_content(None, None, o) for o in default_layout() if o["type"] == "textarea"]
+
+        assert context["member_name"] in texts
+        assert f"Date Issued: {context['issued_date']}" in texts
+        assert not any("{" in t for t in texts)
+
+
+@pytest.mark.django_db
+def test_get_certificate_settings_keeps_edited_default_layout(event):
     from teamshifts.pdf import default_layout, layout_is_initial_overlay
-    from teamshifts.services.certificates import get_certificate_settings
 
     with scope(event=event):
         layout = default_layout()
-        custom_color = [39, 174, 96, 1]
-        for obj in layout:
-            if obj.get("content") == "certificate_title":
-                obj["color"] = custom_color
+        title = _by_text(layout, "Certificate of Appreciation")
+        title["text"] = "Certificate of Excellence"
+        title["bottom"] = "120.00"
+        _by_text(layout, "{member_name}")["text"] = "Dear {member_name}"
         layout_json = json.dumps(layout)
 
         assert layout_is_initial_overlay(layout_json) is False
@@ -274,16 +300,33 @@ def test_get_certificate_settings_preserves_custom_layout(event):
         settings.layout = layout_json
         settings.save(update_fields=["layout"])
 
-        # Subsequent retrieval must NOT overwrite with default_layout
-        refreshed_settings = get_certificate_settings(event)
-        parsed_layout = json.loads(refreshed_settings.layout)
-        title_obj = next(o for o in parsed_layout if o.get("content") == "certificate_title")
-        assert title_obj["color"] == custom_color
+        # Subsequent retrieval must NOT overwrite the organizer's edits with default_layout
+        assert json.loads(get_certificate_settings(event).layout) == layout
+
+
+@pytest.mark.django_db
+def test_get_certificate_settings_upgrades_legacy_default_layout(event):
+    from teamshifts.pdf import default_layout
+
+    with scope(event=event):
+        settings = get_certificate_settings(event)
+        settings.layout = json.dumps(
+            [
+                {"type": "textarea", "content": "certificate_intro"},
+                {"type": "textarea", "content": "certificate_title"},
+                {"type": "textarea", "content": "other", "text": "to"},
+                {"type": "textarea", "content": "member_name"},
+                {"type": "textarea", "content": "certificate_body_line1"},
+                {"type": "textarea", "content": "certificate_body_line2"},
+                {"type": "textarea", "content": "issued_date"},
+            ]
+        )
+        settings.save(update_fields=["layout"])
+
+        assert json.loads(get_certificate_settings(event).layout) == default_layout()
 
 
 def test_layout_is_initial_overlay_detects_legacy_body_lines():
-    import json
-
     from teamshifts.pdf import layout_is_initial_overlay
 
     legacy_layout = json.dumps(
@@ -300,21 +343,22 @@ def test_layout_is_initial_overlay_detects_legacy_body_lines():
 
 
 def test_layout_is_initial_overlay_preserves_custom_member_name_color():
-    import json
+    from teamshifts.pdf import layout_is_initial_overlay
 
-    from teamshifts.pdf import default_layout, layout_is_initial_overlay
-
-    layout = default_layout()
-    for obj in layout:
-        if obj.get("content") == "member_name":
-            obj["color"] = [255, 0, 0, 1]
-    layout_json = json.dumps(layout)
-    assert layout_is_initial_overlay(layout_json) is False
+    legacy_layout = json.dumps(
+        [
+            {"type": "textarea", "content": "certificate_intro"},
+            {"type": "textarea", "content": "certificate_title"},
+            {"type": "textarea", "content": "member_name", "color": [255, 0, 0, 1]},
+            {"type": "textarea", "content": "certificate_body_line1"},
+            {"type": "textarea", "content": "certificate_body_line2"},
+            {"type": "textarea", "content": "issued_date"},
+        ]
+    )
+    assert layout_is_initial_overlay(legacy_layout) is False
 
 
 def test_layout_is_initial_overlay_preserves_legacy_variant_with_custom_color():
-    import json
-
     from teamshifts.pdf import layout_is_initial_overlay
 
     legacy_layout = json.dumps(
@@ -333,10 +377,79 @@ def test_default_layout():
     from teamshifts.pdf import NAVY, default_layout
 
     layout = default_layout()
-    title = next(o for o in layout if o.get("content") == "certificate_title")
-    member = next(o for o in layout if o.get("content") == "member_name")
-    assert title["color"] == NAVY
-    assert member["color"] == NAVY
+    texts = [o for o in layout if o["type"] == "textarea"]
+    # Every default text is editable custom text, so organizers can change it in place
+    assert all(o["content"] == "other" and isinstance(o["text"], str) for o in texts)
+    assert _by_text(layout, "Certificate of Appreciation")["color"] == NAVY
+    assert _by_text(layout, "{member_name}")["color"] == NAVY
+
+
+def test_editor_offers_only_data_fields():
+    from teamshifts.pdf import editor_variables
+
+    fields = editor_variables()
+    assert "member_name" in fields and "issued_date" in fields
+    for fixed_text_field in ("certificate_title", "certificate_intro", "certificate_body_line1", "certificate_body_line2"):
+        assert fixed_text_field not in fields
+
+
+def _fixed_text_migration():
+    import importlib
+
+    return importlib.import_module("teamshifts.migrations.0040_certificate_fixed_text_to_custom_text")
+
+
+@pytest.mark.django_db
+def test_migration_converts_fixed_text_fields_to_custom_text(event):
+    from django.apps import apps
+
+    from teamshifts.pdf import NAVY
+
+    migration = _fixed_text_migration()
+    styled_intro = {"type": "textarea", "content": "certificate_intro", "left": "12.00", "fontsize": "14.0", "color": [1, 2, 3, 1]}
+    layout = [
+        {"type": "imagearea", "content": "event_logo"},
+        styled_intro,
+        {"type": "textarea", "content": "certificate_title"},
+        {"type": "textarea", "content": "member_name"},
+        {"type": "textarea", "content": "certificate_body_line1"},
+        {"type": "textarea", "content": "certificate_body_line2"},
+        {"type": "textarea", "content": "issued_date"},
+        {"type": "textarea", "content": "other", "text": "Thanks {member_name}"},
+    ]
+    with scopes_disabled():
+        settings = CertificateSettings.objects.create(event=event, layout=json.dumps(layout))
+
+    migration.fixed_text_to_custom_text(apps, None)
+    settings.refresh_from_db()
+    converted = json.loads(settings.layout)
+
+    assert converted[0] == layout[0]
+    # Position and styling are kept; only the content becomes editable text
+    assert converted[1] == {**styled_intro, "content": "other", "text": "presents this"}
+    assert converted[2] == {"type": "textarea", "content": "other", "text": "Certificate of Appreciation", "color": NAVY}
+    assert converted[3] == layout[3]
+    assert converted[4]["text"] == "For your dedication and outstanding contributions at"
+    assert converted[5]["text"] == "the {event_name}, held from {event_date_from} to {event_date_to}, in {event_location}."
+    assert converted[6] == {"type": "textarea", "content": "other", "text": "Date Issued: {issued_date}"}
+    assert converted[7] == layout[7]
+
+    migration.custom_text_to_fixed_text(apps, None)
+    settings.refresh_from_db()
+    reverted = json.loads(settings.layout)
+    assert [o.get("content") for o in reverted] == [o.get("content") for o in layout]
+
+
+@pytest.mark.django_db
+def test_migration_skips_unparseable_layouts(event):
+    from django.apps import apps
+
+    with scopes_disabled():
+        settings = CertificateSettings.objects.create(event=event, layout="not json")
+
+    _fixed_text_migration().fixed_text_to_custom_text(apps, None)
+    settings.refresh_from_db()
+    assert settings.layout == "not json"
 
 
 @pytest.mark.django_db
@@ -355,10 +468,8 @@ def test_certificate_editor_view_get_current_layout(event, rf):
 
         # Unconfigured layout should return raw default layout (NAVY), not injected event color
         layout = view.get_current_layout()
-        title = next(o for o in layout if o.get("content") == "certificate_title")
-        member = next(o for o in layout if o.get("content") == "member_name")
-        assert title["color"] == NAVY
-        assert member["color"] == NAVY
+        assert _by_text(layout, "Certificate of Appreciation")["color"] == NAVY
+        assert _by_text(layout, "{member_name}")["color"] == NAVY
 
         # Custom configured layout should be respected
         custom_color = [100, 200, 50, 1]

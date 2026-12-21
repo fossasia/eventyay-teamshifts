@@ -3201,22 +3201,31 @@ class ShiftScheduleTalksAPIView(PluginActiveMixin, TeamShiftsPermissionRequiredM
             else:
                 shift_name = "Shift"
 
-            shift = Shift.objects.create(
-                event=event,
-                name=shift_name,
-                description=data.get("description", ""),
-                location=location,
-                start_time=start,
-                end_time=end,
-            )
-
+            validated_roles = {}
             for role_data in data.get("roles", []):
                 role_id = role_data.get("id")
-                capacity = role_data.get("capacity", 1)
                 if role_id:
+                    try:
+                        role_id = int(role_id)
+                    except (TypeError, ValueError):
+                        return HttpResponseBadRequest("Invalid role ID.")
                     role = TeamRole.objects.filter(pk=role_id, event=event).first()
                     if not role:
                         return HttpResponseBadRequest("Role ID does not belong to this event.")
+                    if not can_act_on_role(request.user, request.organizer, event, role_id, request=request):
+                        return JsonResponse({"detail": _("You cannot add this role.")}, status=400)
+                    validated_roles[role_id] = (role, role_data.get("capacity", 1))
+
+            with transaction.atomic():
+                shift = Shift.objects.create(
+                    event=event,
+                    name=shift_name,
+                    description=data.get("description", ""),
+                    location=location,
+                    start_time=start,
+                    end_time=end,
+                )
+                for role, capacity in validated_roles.values():
                     ShiftRoleAssignment.objects.create(shift=shift, role=role, capacity=capacity)
 
             return JsonResponse({"id": shift.id})
@@ -3266,48 +3275,45 @@ class ShiftScheduleTalkAPIView(PluginActiveMixin, TeamShiftsPermissionRequiredMi
             if "description" in data:
                 shift.description = data["description"]
 
-            if "roles" in data:
-                capacities = {role_data.get("id"): role_data.get("capacity", 1) for role_data in data["roles"] if role_data.get("id")}
-            elif data.get("role") and "capacity" in data:
-                capacities = {data["role"]: data["capacity"]}
-            else:
-                capacities = {}
-            capacity_errors = overfilled_role_errors(shift, capacities)
-            if capacity_errors:
-                return JsonResponse({"detail": next(iter(capacity_errors.values()))}, status=400)
+            roles = data.get("roles")
+            if "roles" not in data and "role" in data and "capacity" in data:
+                roles = [{"id": data["role"], "capacity": data["capacity"]}]
 
-            shift.save()
-
-            if "roles" in data:
-                incoming_role_ids = set()
-                for role_data in data["roles"]:
+            if roles is not None:
+                incoming_roles = {}
+                for role_data in roles:
                     role_id = role_data.get("id")
                     if role_id:
-                        incoming_role_ids.add(role_id)
-                valid_roles = TeamRole.objects.filter(pk__in=incoming_role_ids, event=event)
-                valid_role_ids = set(valid_roles.values_list("pk", flat=True))
-                invalid_ids = incoming_role_ids - valid_role_ids
-                if invalid_ids:
+                        try:
+                            role_id = int(role_id)
+                        except (TypeError, ValueError):
+                            return HttpResponseBadRequest("Invalid role ID.")
+                        incoming_roles[role_id] = role_data.get("capacity", 1)
+
+                valid_role_ids = TeamRole.objects.filter(pk__in=incoming_roles, event=event).values_list("pk", flat=True)
+                if incoming_roles.keys() - set(valid_role_ids):
                     return HttpResponseBadRequest("One or more role IDs do not belong to this event.")
-                shift.assignments.exclude(role_id__in=incoming_role_ids).delete()
+
+                existing = dict(shift.role_assignments.values_list("role_id", "capacity"))
+                for role_id, capacity in incoming_roles.items():
+                    if role_id in existing and existing[role_id] == capacity:
+                        continue
+                    if not can_act_on_role(request.user, request.organizer, event, role_id, request=request):
+                        message = _("You cannot change the capacity of this role.") if role_id in existing else _("You cannot add this role.")
+                        return JsonResponse({"detail": message}, status=400)
+                for role_id in existing.keys() - incoming_roles.keys():
+                    if not can_act_on_role(request.user, request.organizer, event, role_id, request=request):
+                        return JsonResponse({"detail": _("You cannot remove this role.")}, status=400)
+
+                capacity_errors = overfilled_role_errors(shift, incoming_roles)
+                if capacity_errors:
+                    return JsonResponse({"detail": next(iter(capacity_errors.values()))}, status=400)
+
+                shift.assignments.exclude(role_id__in=incoming_roles).delete()
                 shift.role_assignments.all().delete()
-                for role_data in data["roles"]:
-                    role_id = role_data.get("id")
-                    capacity = role_data.get("capacity", 1)
-                    if role_id:
-                        ShiftRoleAssignment.objects.create(shift=shift, role_id=role_id, capacity=capacity)
-            elif "role" in data and "capacity" in data:
-                role_id = data["role"]
-                if role_id:
-                    if not TeamRole.objects.filter(pk=role_id, event=event).exists():
-                        return HttpResponseBadRequest("Role ID does not belong to this event.")
-                if role_id:
-                    shift.assignments.exclude(role_id=role_id).delete()
-                else:
-                    shift.assignments.all().delete()
-                shift.role_assignments.all().delete()
-                if role_id:
-                    ShiftRoleAssignment.objects.create(shift=shift, role_id=role_id, capacity=data.get("capacity", 1))
+                for role_id, capacity in incoming_roles.items():
+                    ShiftRoleAssignment.objects.create(shift=shift, role_id=role_id, capacity=capacity)
+            shift.save()
 
             shift = Shift.objects.prefetch_related(
                 "role_assignments__role",

@@ -48,10 +48,14 @@ export function setupAjaxSorting(onUpdate, beforeReplace = () => {}) {
                     ? new URL(activeElement.href).searchParams.get("sort")
                     : null;
 
-            // drag_sort.js compares this with its last save, so an older response cannot replace a newer saved order.
-            updatedList.querySelectorAll("[data-dnd-url]").forEach((list) => {
-                list.dataset.fetchStartedAt = String(fetchStartedAt);
-            });
+            // Skip replacing if a drag reorder was saved after this fetch started.
+            const getLastSavedAt = window.EventyayDragAndDrop?.getLastSavedAt;
+            if (typeof getLastSavedAt === "function") {
+                const stale = Array.from(currentList.querySelectorAll("[data-dnd-url]")).some(
+                    (list) => fetchStartedAt < getLastSavedAt(list.dataset.dndUrl),
+                );
+                if (stale) return;
+            }
             beforeReplace(currentList);
             currentList.replaceWith(updatedList);
 

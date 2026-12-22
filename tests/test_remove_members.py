@@ -260,7 +260,7 @@ def test_removed_member_loses_shift_schedule_access(mock_queue, client, event, m
     # The past shift stays in the history, but My Shifts no longer lists the event for them.
     my_shifts = client.get(reverse("plugins:teamshifts:my_shifts_global"))
     assert my_shifts.status_code == 200
-    assert my_shifts.context["assignments"] == []
+    assert list(my_shifts.context["assignments"]) == []
     claim = client.post(_url("public_shift_claim", event, pk=upcoming_shift.pk), HTTP_ACCEPT="application/json")
     assert claim.status_code == 403
 

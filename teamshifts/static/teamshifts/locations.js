@@ -1,5 +1,7 @@
-import { destroyDragSort, initDragSort } from "./drag_sort.js";
 import { setupAjaxSorting } from "./list_sorting.js";
+
+const initDragSort = () => window.EventyayDragAndDrop?.initDragAndDropLists(document);
+const destroyDragSort = (root) => window.EventyayDragAndDrop?.destroyDragAndDropLists(root || document);
 
 function gettext(msgid) {
     return typeof window.gettext === "function" ? window.gettext(msgid) : msgid;

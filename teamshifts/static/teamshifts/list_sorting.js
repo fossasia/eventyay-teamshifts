@@ -49,7 +49,7 @@ export function setupAjaxSorting(onUpdate, beforeReplace = () => {}) {
                     : null;
 
             // drag_sort.js compares this with its last save, so an older response cannot replace a newer saved order.
-            updatedList.querySelectorAll("[data-teamshifts-sort-url]").forEach((list) => {
+            updatedList.querySelectorAll("[data-dnd-url]").forEach((list) => {
                 list.dataset.fetchStartedAt = String(fetchStartedAt);
             });
             beforeReplace(currentList);

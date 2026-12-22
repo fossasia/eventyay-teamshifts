@@ -100,7 +100,7 @@
             <th class='text-right'>{% trans "Actions" %}</th>
           </tr>
         </thead>
-        <tbody{% if reorder_url %} data-teamshifts-sort-url='{{ reorder_url }}'{% endif %}>
+        <tbody{% if reorder_url %} data-dnd-url='{{ reorder_url }}'{% endif %}>
           {% for location in locations %}
             <tr data-dnd-id='{{ location.pk }}'>
               <td class='dragsort-handle-column'>

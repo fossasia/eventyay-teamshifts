@@ -232,10 +232,13 @@ def test_filters_combine_with_sort_and_total_matches(client, event, orga_user, m
 
 
 @pytest.mark.django_db
-def test_filter_form_keeps_sort_and_page_links_keep_filters(client, event, orga_user, members):
+def test_filter_form_omits_hidden_sort_and_page_links_keep_filters(client, event, orga_user, members):
     response = _get(client, event, orga_user, hours="some", sort="-hours_sort", page_size=1)
     content = response.content.decode()
-    assert "name='sort' value='-hours_sort'" in content
+    # Core's ajax-filter.js copies sort from window.location.search; a hidden sort
+    # input outside the results region goes stale after an AJAX sort click.
+    assert "name='sort'" not in content
+    assert 'name="sort"' not in content
     assert "hours=some" in content
     assert "sort=-hours_sort" in content
     assert "page=2" in content

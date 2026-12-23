@@ -112,26 +112,26 @@
         <a href='{% url "plugins:teamshifts:member_add" organizer=request.organizer.slug event=request.event.slug %}' class='btn btn-primary'>
           <i class='fa fa-plus'></i> {% trans 'Add member' %}
         </a>
-        <button type='button' class='btn btn-success' data-bulk-status='accept' disabled
+        <button type='button' class='btn btn-default' data-bulk-status='accept' disabled
                 title='{% trans "Accept the selected applicants. Team members and people already accepted are skipped." %}'>
           <i class='fa fa-check'></i> {% trans 'Accept' %}
         </button>
-        <button type='button' class='btn btn-danger' data-bulk-status='reject' disabled
+        <button type='button' class='btn btn-default' data-bulk-status='reject' disabled
                 title='{% trans "Reject the selected applicants. Team members are skipped: remove them from the team instead." %}'>
           <i class='fa fa-times'></i> {% trans 'Reject' %}
         </button>
         {% if vouchers_enabled %}
-          <button type='button' class='btn btn-primary' data-bulk-members='bulk-voucher-form' disabled
+          <button type='button' class='btn btn-default' data-bulk-members='bulk-voucher-form' disabled
             {% if voucher_batch_empty %}title='{% trans "Voucher batch is empty — only resends are possible. Add more codes in Tickets → Vouchers." %}'{% endif %}>
             <i class='fa fa-ticket'></i> {% trans 'Send voucher' %}
           </button>
         {% elif vouchers_not_configured %}
-          <button type='button' class='btn btn-primary' disabled
+          <button type='button' class='btn btn-default' disabled
             title='{% trans "Configure a voucher batch in settings first." %}'>
             <i class='fa fa-ticket'></i> {% trans 'Send voucher' %}
           </button>
         {% endif %}
-        <button type='button' class='btn btn-primary' data-bulk-members='bulk-certificate-form' disabled>
+        <button type='button' class='btn btn-default' data-bulk-members='bulk-certificate-form' disabled>
           <i class='fa fa-certificate'></i> {% trans 'Send certificates' %}
         </button>
         <details class='dropdown teamshifts-download-dropdown'>
@@ -147,7 +147,7 @@
             </a>
           </div>
         </details>
-        <button type='button' class='btn btn-danger' id='bulk-remove-btn' disabled>
+        <button type='button' class='btn btn-default' id='bulk-remove-btn' disabled>
           <i class='fa fa-user-times'></i> {% trans 'Remove from team' %}
         </button>
       </div>

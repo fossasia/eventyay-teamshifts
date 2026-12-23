@@ -55,9 +55,14 @@ def _settings_url(event):
 
 def _members_url(event):
     return reverse(
-        "plugins:teamshifts:members",
+        "plugins:teamshifts:people",
         kwargs={"organizer": event.organizer.slug, "event": event.slug},
     )
+
+
+def _send_vouchers_url(event):
+    """The People list narrowed to the team members who still need a voucher."""
+    return f"{_members_url(event)}?status=accepted&voucher=not_sent"
 
 
 def _make_batch(event, count=2, redeemed=0):
@@ -103,7 +108,7 @@ def test_send_vouchers_button_enabled_when_ready(orga_client, event):
 
     assert response.status_code == 200
     assert response.context["send_vouchers_blocker"] is None
-    send_url = f"{_members_url(event)}?voucher=not_sent"
+    send_url = _send_vouchers_url(event)
     assert response.context["send_vouchers_url"] == send_url
     elements = _elements(response)
     button = elements["send-vouchers-btn"]
@@ -172,10 +177,10 @@ def test_send_vouchers_button_disabled_after_invalid_post(orga_client, event):
 
 
 @pytest.mark.django_db
-def test_voucher_settings_description_links_members_page(orga_client, event):
+def test_voucher_settings_description_links_people_page(orga_client, event):
     response = orga_client.get(_settings_url(event))
 
-    assert f"<a href='{_members_url(event)}'>Members page</a>" in response.content.decode("utf-8")
+    assert f"<a href='{_members_url(event)}?status=accepted'>People page</a>" in response.content.decode("utf-8")
 
 
 @pytest.mark.django_db
@@ -185,7 +190,8 @@ def test_save_message_links_to_send_vouchers_when_ready(orga_client, event):
     response = orga_client.post(_settings_url(event), {"enabled": "on", "voucher_tag": VOUCHER_TAG}, follow=True)
 
     message = str(list(response.context["messages"])[0])
-    assert message == (f'Voucher settings saved. Next: <a href="{_members_url(event)}?voucher=not_sent">send vouchers to your team members</a>.')
+    send_url = _send_vouchers_url(event).replace("&", "&amp;")
+    assert message == (f'Voucher settings saved. Next: <a href="{send_url}">send vouchers to your team members</a>.')
 
 
 @pytest.mark.django_db
@@ -213,10 +219,10 @@ def test_members_voucher_filter(orga_client, event, django_user_model):
 
     for status, expected in (("not_sent", "not-sent"), ("sent", "sent"), ("claimed", "claimed")):
         response = orga_client.get(_members_url(event), {"voucher": status})
-        assert [m.pk for m in response.context["members"]] == [apps[expected].pk]
+        assert [m.pk for m in response.context["people"]] == [apps[expected].pk]
 
     response = orga_client.get(_members_url(event))
-    assert len(response.context["members"]) == 3
+    assert len(response.context["people"]) == 3
 
 
 @pytest.mark.django_db
@@ -228,7 +234,7 @@ def test_members_voucher_filter_ignored_when_vouchers_disabled(orga_client, even
 
     response = orga_client.get(_members_url(event), {"voucher": "sent"})
 
-    assert [m.pk for m in response.context["members"]] == [app.pk]
+    assert [m.pk for m in response.context["people"]] == [app.pk]
     assert "name='voucher'" not in response.content.decode("utf-8")
 
 
@@ -262,7 +268,9 @@ def test_members_voucher_sent_date(orga_client, event, user, status, sent_at, ex
         response = orga_client.get(_members_url(event))
     assert response.status_code == 200
     soup = BeautifulSoup(response.content, "html.parser")
-    badge = soup.select_one(".label-info, .label-success, .label-default")
+    # The status column has a badge too, so look in the voucher column.
+    column = [th.get_text(strip=True) for th in soup.select("thead th")].index("Voucher")
+    badge = soup.select_one("tbody tr").select("td")[column].select_one(".label")
     assert badge is not None
     date = badge.find_next_sibling("small")
     if expected is None:

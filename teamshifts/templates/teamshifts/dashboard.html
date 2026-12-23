@@ -21,7 +21,7 @@
       </a>
     </div>
     <div class='widget-container widget-small'>
-      <a href='{% url "plugins:teamshifts:applications" organizer=request.organizer.slug event=request.event.slug %}?status=pending' class='widget'>
+      <a href='{% url "plugins:teamshifts:people" organizer=request.organizer.slug event=request.event.slug %}?status=pending' class='widget'>
         <div class='numwidget'>
           <span class='num'>{{ pending_count }}</span>
           <span class='text'>{% trans "Pending Applications" %}</span>
@@ -29,7 +29,7 @@
       </a>
     </div>
     <div class='widget-container widget-small'>
-      <a href='{% url "plugins:teamshifts:applications" organizer=request.organizer.slug event=request.event.slug %}?status=accepted' class='widget'>
+      <a href='{% url "plugins:teamshifts:people" organizer=request.organizer.slug event=request.event.slug %}?status=accepted' class='widget'>
         <div class='numwidget'>
           <span class='num'>{{ accepted_count }}</span>
           <span class='text'>{% trans "Accepted Members" %}</span>
@@ -54,7 +54,7 @@
         <div class='panel-heading'>
           <h3 class='panel-title'>
             {% trans "Recent Applications" %}
-            <a href='{% url "plugins:teamshifts:applications" organizer=request.organizer.slug event=request.event.slug %}'
+            <a href='{% url "plugins:teamshifts:people" organizer=request.organizer.slug event=request.event.slug %}'
                class='pull-right flip'>
               <small>{% trans "View all" %}</small>
             </a>
@@ -101,7 +101,7 @@
         <div class='panel-heading'>
           <h3 class='panel-title'>
             {% trans "Accepted Team Members" %}
-            <a href='{% url "plugins:teamshifts:members" organizer=request.organizer.slug event=request.event.slug %}'
+            <a href='{% url "plugins:teamshifts:people" organizer=request.organizer.slug event=request.event.slug %}?status=accepted'
                class='pull-right flip'>
               <small>{% trans "View all" %}</small>
             </a>

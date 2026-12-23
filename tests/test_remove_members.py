@@ -207,7 +207,7 @@ def test_vouchers_are_kept_without_cancel_option(mock_queue, client, event, memb
 def test_lead_cannot_remove_members_or_see_the_button(mock_queue, client, event, member):
     _login_with_team(client, event, teamshifts_role="lead")
 
-    page = client.get(_url("members", event))
+    page = client.get(_url("people", event))
     assert page.status_code == 200
     assert b"bulk-remove-btn" not in page.content
 
@@ -219,10 +219,10 @@ def test_lead_cannot_remove_members_or_see_the_button(mock_queue, client, event,
 
 
 @pytest.mark.django_db
-def test_members_page_shows_disabled_button_and_upcoming_shift_count(client, event, member):
+def test_people_page_shows_disabled_button_and_upcoming_shift_count(client, event, member):
     _login_with_team(client, event, teamshifts_role="coordinator")
 
-    page = client.get(_url("members", event))
+    page = client.get(_url("people", event))
 
     content = page.content.decode()
     assert "id='bulk-remove-btn' disabled" in content
@@ -231,16 +231,16 @@ def test_members_page_shows_disabled_button_and_upcoming_shift_count(client, eve
 
 @pytest.mark.django_db
 @patch("teamshifts.services.members.queue_lifecycle_email")
-def test_removed_member_leaves_members_page_and_shows_on_applications(mock_queue, client, event, member):
+def test_removed_member_moves_from_accepted_to_removed_filter(mock_queue, client, event, member):
     with scopes_disabled():
         TeamMemberApplication.objects.filter(pk=member.pk).update(added_by_organizer=True)
     _login_with_team(client, event, teamshifts_role="coordinator")
 
     _remove(client, event, [member])
 
-    assert list(client.get(_url("members", event)).context["members"]) == []
-    filtered = client.get(_url("applications", event), {"status": ApplicationStatus.REMOVED})
-    assert [app.pk for app in filtered.context["applications"]] == [member.pk]
+    assert list(client.get(_url("people", event), {"status": ApplicationStatus.ACCEPTED}).context["people"]) == []
+    filtered = client.get(_url("people", event), {"status": ApplicationStatus.REMOVED})
+    assert [app.pk for app in filtered.context["people"]] == [member.pk]
 
 
 @pytest.mark.django_db
@@ -279,7 +279,7 @@ def test_reaccepting_removed_member_does_not_restore_old_shifts(mock_members_que
         member.refresh_from_db()
         assert member.status == ApplicationStatus.ACCEPTED
         assert not ShiftAssignment.objects.filter(shift=upcoming_shift).exists()
-    assert [app.pk for app in client.get(_url("members", event)).context["members"]] == [member.pk]
+    assert [app.pk for app in client.get(_url("people", event), {"status": ApplicationStatus.ACCEPTED}).context["people"]] == [member.pk]
 
 
 @pytest.mark.django_db

@@ -15,12 +15,12 @@
 {% endblock %}
 
 {% block teamshifts_content %}
-  {% url 'plugins:teamshifts:members' organizer=request.organizer.slug event=request.event.slug as members_url %}
+  {% url 'plugins:teamshifts:people' organizer=request.organizer.slug event=request.event.slug as people_url %}
   <p>
     {% blocktrans trimmed %}
       Configure free or discounted tickets for team members.
       Select a voucher batch created in Tickets → Vouchers, then send
-      individual codes to members from the <a href='{{ members_url }}'>Members page</a>.
+      individual codes to members from the <a href='{{ people_url }}?status=accepted'>People page</a>.
     {% endblocktrans %}
   </p>
 

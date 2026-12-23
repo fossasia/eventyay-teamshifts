@@ -394,6 +394,26 @@ class TeamMemberApplication(models.Model):
         except ObjectDoesNotExist:
             return CertificateStatus.NOT_GENERATED
 
+    @property
+    def allowed_next_statuses(self) -> frozenset[str]:
+        """Statuses an organizer may move this application to with the status dropdown or a bulk action.
+
+        An accepted member leaves the team only through Remove from team, which frees their upcoming
+        shifts. Someone an organizer added never applied, so they can only be accepted back.
+        """
+        if self.status == ApplicationStatus.ACCEPTED:
+            return frozenset()
+        if self.added_by_organizer:
+            return frozenset({ApplicationStatus.ACCEPTED})
+        return frozenset({ApplicationStatus.PENDING, ApplicationStatus.ACCEPTED, ApplicationStatus.REJECTED} - {self.status})
+
+    @property
+    def acceptance_email_role(self) -> str:
+        """The email for being accepted: people an organizer added get the added-to-team email, as they never applied."""
+        if self.added_by_organizer:
+            return EmailTemplateRoles.MEMBER_ADDED_BY_ORGANIZER
+        return EmailTemplateRoles.APPLICATION_ACCEPTED
+
 
 class Shift(models.Model):
     event = models.ForeignKey(

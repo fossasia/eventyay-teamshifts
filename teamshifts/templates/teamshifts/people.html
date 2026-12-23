@@ -1,0 +1,389 @@
+{% extends 'teamshifts/base.html' %}
+{% load i18n %}
+{% load static %}
+{% load tz %}
+
+{% block custom_header %}
+  {{ block.super }}
+  <script type='module' src='{% static "teamshifts/people.js" %}'></script>
+{% endblock %}
+{% block title %}{% trans 'People' %} :: {{ request.event.name }}{% endblock %}
+
+{% block teamshifts_header %}
+  <h1>{% trans 'People' %}</h1>
+{% endblock %}
+
+{% block teamshifts_content %}
+  <div class='teamshifts-filter-bar'>
+    <form method='get' class='form-inline'>
+      {% if request.GET.sort %}<input type='hidden' name='sort' value='{{ request.GET.sort }}'>{% endif %}
+      <div class='form-group'>
+        <input type='text' name='q' value='{{ search }}' class='form-control' placeholder='{% trans "Search by name or email" %}'>
+      </div>
+      <div class='form-group'>
+        <select name='status' class='form-control' aria-label='{% trans "Status" %}'>
+          {% for value, label, count in status_filter_options %}
+            <option value='{{ value }}' {% if value == current_status %}selected{% endif %}>{{ label }} ({{ count }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class='form-group'>
+        <select name='role' class='form-control' aria-label='{% trans "Role" %}'>
+          <option value=''>{% trans 'All roles' %}</option>
+          {% for r in roles %}
+            <option value='{{ r.pk }}' {% if request.GET.role == r.pk|stringformat:'s' %}selected{% endif %}>{{ r.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class='form-group'>
+        <select name='hours' class='form-control' aria-label='{% trans "Hours scheduled" %}'>
+          <option value=''>{% trans 'All hours' %}</option>
+          {% for value, label in hours_filter_choices %}
+            <option value='{{ value }}' {% if request.GET.hours == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% if vouchers_enabled %}
+        <div class='form-group'>
+          <select name='voucher' class='form-control' aria-label='{% trans "Voucher" %}'>
+            <option value=''>{% trans 'All voucher statuses' %}</option>
+            {% for value, label in voucher_status_choices %}
+              <option value='{{ value }}' {% if request.GET.voucher == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      {% endif %}
+      <div class='form-group'>
+        <select name='certificate' class='form-control' aria-label='{% trans "Certificate" %}'>
+          <option value=''>{% trans 'All certificate statuses' %}</option>
+          {% for value, label in certificate_status_choices %}
+            <option value='{{ value }}' {% if request.GET.certificate == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type='submit' class='btn btn-default'>{% trans 'Filter' %}</button>
+    </form>
+    <p class='help-block'>{% trans 'Hours, voucher and certificate filters only list accepted team members.' %}</p>
+  </div>
+
+  {% if can_manage_applicants %}
+    {# Outside the list, so a sort that replaces the list never drops the form while its task runs. #}
+    <form method='post' action='{% url "plugins:teamshifts:bulk_send_certificates" organizer=request.organizer.slug event=request.event.slug %}' id='bulk-certificate-form' class='ts-hidden' data-asynctask>
+      {% csrf_token %}
+    </form>
+  {% endif %}
+
+  <div data-teamshifts-list>
+    {% if can_manage_applicants %}
+      {# Forms posted by the toolbar buttons; the selected rows are added as hidden inputs when one is used. #}
+      <form method='post' action='{% url "plugins:teamshifts:application_bulk_action" organizer=request.organizer.slug event=request.event.slug %}?{{ list_query }}' id='bulk-status-form' class='ts-hidden'>
+        {% csrf_token %}
+        <input type='hidden' name='action' value=''>
+      </form>
+      {% if vouchers_enabled %}
+        <form method='post' action='{% url "plugins:teamshifts:bulk_send_vouchers" organizer=request.organizer.slug event=request.event.slug %}?{{ list_query }}' id='bulk-voucher-form' class='ts-hidden'>
+          {% csrf_token %}
+        </form>
+      {% endif %}
+
+      <dialog id='remove-members-dialog' class='pretix-confirm-dialog ts-remove-members-dialog' aria-labelledby='remove-members-title'>
+        <form method='post' action='{% url "plugins:teamshifts:bulk_remove_members" organizer=request.organizer.slug event=request.event.slug %}?{{ list_query }}' id='remove-members-form'>
+          {% csrf_token %}
+          <h4 class='pretix-confirm-dialog__title' id='remove-members-title'></h4>
+          <p>{% trans "They will no longer be team members of this event and can't see the shift schedule or sign up for shifts." %}</p>
+          <ul id='remove-members-list'></ul>
+          <div class='alert alert-warning' id='remove-members-spots'></div>
+          <div class='checkbox'>
+            <label><input type='checkbox' name='notify' checked> {% trans 'Notify them by email' %}</label>
+            <p class='help-block'>{% trans 'Uses the "Removed from team" email template. No rejection email is sent.' %}</p>
+          </div>
+          <div class='checkbox'>
+            <label><input type='checkbox' name='cancel_vouchers'> {% trans 'Cancel their unused ticket vouchers' %}</label>
+            <p class='help-block'>{% trans 'Vouchers that have already been used to get a ticket are not affected.' %}</p>
+          </div>
+          <div class='pretix-confirm-dialog__actions text-right'>
+            <button type='button' class='btn btn-default' id='remove-members-cancel'>{% trans 'Cancel' %}</button>
+            <button type='submit' class='btn btn-danger' id='remove-members-confirm'></button>
+          </div>
+        </form>
+      </dialog>
+
+      <div class='teamshifts-list-toolbar'>
+        <a href='{% url "plugins:teamshifts:member_add" organizer=request.organizer.slug event=request.event.slug %}' class='btn btn-primary'>
+          <i class='fa fa-plus'></i> {% trans 'Add member' %}
+        </a>
+        <button type='button' class='btn btn-default' data-bulk-status='accept' disabled
+                title='{% trans "Accept the selected applicants. Team members and people already accepted are skipped." %}'>
+          <i class='fa fa-check'></i> {% trans 'Accept' %}
+        </button>
+        <button type='button' class='btn btn-default' data-bulk-status='reject' disabled
+                title='{% trans "Reject the selected applicants. Team members are skipped: remove them from the team instead." %}'>
+          <i class='fa fa-times'></i> {% trans 'Reject' %}
+        </button>
+        {% if vouchers_enabled %}
+          <button type='button' class='btn btn-default' data-bulk-members='bulk-voucher-form' disabled
+            {% if voucher_batch_empty %}title='{% trans "Voucher batch is empty — only resends are possible. Add more codes in Tickets → Vouchers." %}'{% endif %}>
+            <i class='fa fa-ticket'></i> {% trans 'Send voucher' %}
+          </button>
+        {% elif vouchers_not_configured %}
+          <button type='button' class='btn btn-default' disabled
+            title='{% trans "Configure a voucher batch in settings first." %}'>
+            <i class='fa fa-ticket'></i> {% trans 'Send voucher' %}
+          </button>
+        {% endif %}
+        <button type='button' class='btn btn-default' data-bulk-members='bulk-certificate-form' disabled>
+          <i class='fa fa-certificate'></i> {% trans 'Send certificates' %}
+        </button>
+        <details class='dropdown teamshifts-download-dropdown'>
+          <summary class='btn btn-default'>
+            <i class='fa fa-download'></i> {% trans 'Download' %} <i class='fa fa-caret-down'></i>
+          </summary>
+          <div class='dropdown-content dropdown-front dropdown-content-se'>
+            <a class='dropdown-item' href='{{ download_xlsx_url }}'>
+              <i class='fa fa-file-excel-o'></i> {% trans 'Excel (.xlsx)' %}
+            </a>
+            <a class='dropdown-item' href='{{ download_csv_url }}'>
+              <i class='fa fa-file-text-o'></i> {% trans 'CSV' %}
+            </a>
+          </div>
+        </details>
+        <button type='button' class='btn btn-default' id='bulk-remove-btn' disabled>
+          <i class='fa fa-user-times'></i> {% trans 'Remove from team' %}
+        </button>
+      </div>
+    {% endif %}
+
+    {% if people %}
+      {% if can_manage_applicants %}
+        <p class='teamshifts-selected-count text-muted' id='people-selected-count' role='status' aria-live='polite' aria-atomic='true' hidden></p>
+      {% endif %}
+      <div class='table-responsive'>
+        <table class='table table-hover table-quotas'>
+          <thead>
+            <tr>
+              <th class='teamshifts-select-all-col'>
+                {% if can_manage_applicants %}
+                  <input type='checkbox' id='select-all' title='{% trans "Select all" %}' aria-label='{% trans "Select all" %}'>
+                {% endif %}
+              </th>
+              {% trans 'Name' as name_label %}
+              <th aria-sort="{% if current_ordering == 'name_sort' %}ascending{% elif current_ordering == '-name_sort' %}descending{% else %}none{% endif %}">
+                {% include 'teamshifts/_sort_header.html' with label=name_label field='name_sort' current_ordering=current_ordering %}
+              </th>
+              {% if can_view_email %}
+                {% trans 'Email' as email_label %}
+                <th aria-sort="{% if current_ordering == 'user__email' %}ascending{% elif current_ordering == '-user__email' %}descending{% else %}none{% endif %}">
+                  {% include 'teamshifts/_sort_header.html' with label=email_label field='user__email' current_ordering=current_ordering %}
+                </th>
+              {% endif %}
+              {% trans 'Status' as status_label %}
+              <th aria-sort="{% if current_ordering == 'status' %}ascending{% elif current_ordering == '-status' %}descending{% else %}none{% endif %}">
+                {% include 'teamshifts/_sort_header.html' with label=status_label field='status' current_ordering=current_ordering %}
+              </th>
+              {% for col in columns %}
+                <th aria-sort="{% if current_ordering == col.sort_key %}ascending{% elif current_ordering == '-'|add:col.sort_key %}descending{% else %}none{% endif %}">
+                  {% include 'teamshifts/_sort_header.html' with label=col.label field=col.sort_key current_ordering=current_ordering %}
+                </th>
+              {% endfor %}
+              {% if show_member_columns %}
+                {% trans 'Role' as role_label %}
+                <th aria-sort="{% if current_ordering == 'role_sort' %}ascending{% elif current_ordering == '-role_sort' %}descending{% else %}none{% endif %}">
+                  {% include 'teamshifts/_sort_header.html' with label=role_label field='role_sort' current_ordering=current_ordering %}
+                </th>
+                {% trans 'Shifts assigned' as shifts_label %}
+                <th aria-sort="{% if current_ordering == 'shifts_assigned' %}ascending{% elif current_ordering == '-shifts_assigned' %}descending{% else %}none{% endif %}">
+                  {% include 'teamshifts/_sort_header.html' with label=shifts_label field='shifts_assigned' current_ordering=current_ordering %}
+                </th>
+                {% trans 'Check-in' as checkin_label %}
+                <th aria-sort="{% if current_ordering == 'shifts_checked_in' %}ascending{% elif current_ordering == '-shifts_checked_in' %}descending{% else %}none{% endif %}">
+                  {% include 'teamshifts/_sort_header.html' with label=checkin_label field='shifts_checked_in' current_ordering=current_ordering %}
+                </th>
+                {% trans 'Hours scheduled' as hours_label %}
+                <th aria-sort="{% if current_ordering == 'hours_sort' %}ascending{% elif current_ordering == '-hours_sort' %}descending{% else %}none{% endif %}">
+                  {% include 'teamshifts/_sort_header.html' with label=hours_label field='hours_sort' current_ordering=current_ordering %}
+                </th>
+                {% if vouchers_enabled %}
+                  {% trans 'Voucher' as voucher_label %}
+                  <th aria-sort="{% if current_ordering == 'voucher_sort' %}ascending{% elif current_ordering == '-voucher_sort' %}descending{% else %}none{% endif %}">
+                    {% include 'teamshifts/_sort_header.html' with label=voucher_label field='voucher_sort' current_ordering=current_ordering %}
+                  </th>
+                {% endif %}
+                {% trans 'Certificate' as certificate_label %}
+                <th aria-sort="{% if current_ordering == 'certificate_sort' %}ascending{% elif current_ordering == '-certificate_sort' %}descending{% else %}none{% endif %}">
+                  {% include 'teamshifts/_sort_header.html' with label=certificate_label field='certificate_sort' current_ordering=current_ordering %}
+                </th>
+                {% trans 'Arrived' as arrived_label %}
+                <th aria-sort="{% if current_ordering == 'arrived' %}ascending{% elif current_ordering == '-arrived' %}descending{% else %}none{% endif %}">
+                  {% include 'teamshifts/_sort_header.html' with label=arrived_label field='arrived' current_ordering=current_ordering %}
+                </th>
+              {% endif %}
+              {% trans 'Applied' as applied_label %}
+              <th aria-sort="{% if current_ordering == 'created_at' %}ascending{% elif current_ordering == '-created_at' %}descending{% else %}none{% endif %}">
+                {% include 'teamshifts/_sort_header.html' with label=applied_label field='created_at' current_ordering=current_ordering %}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for person in people %}
+              <tr>
+                <td class='teamshifts-checkbox-cell'>
+                  {% if can_manage_applicants %}
+                    <input type='checkbox' class='person-checkbox' value='{{ person.pk }}'
+                           data-status='{{ person.status }}'
+                           data-name='{{ person.user.fullname|default:person.user.email }}'
+                           data-upcoming-shifts='{{ person.upcoming_shifts|default:0 }}'
+                           aria-label='{% blocktrans trimmed with name=person.user.fullname|default:person.user.email %}Select {{ name }}{% endblocktrans %}'>
+                  {% endif %}
+                </td>
+                <td class='ts-wrap-cell'>
+                  <strong>
+                    <a href='{% url "plugins:teamshifts:application_detail" organizer=request.organizer.slug event=request.event.slug pk=person.pk %}'>
+                      {{ person.user.fullname|default:person.user.email }}
+                    </a>
+                  </strong>
+                </td>
+                {% if can_view_email %}
+                  <td class='ts-wrap-cell'>{{ person.user.email }}</td>
+                {% endif %}
+                <td class='text-nowrap'>
+                  {% if can_manage_applicants and person.allowed_next_statuses %}
+                    <form action='{% url "plugins:teamshifts:application_status" organizer=request.organizer.slug event=request.event.slug pk=person.pk %}?next={{ list_url|urlencode }}'
+                          method='post' id='status-form-{{ person.pk }}' class='teamshifts-inline-form'>
+                      {% csrf_token %}
+                      <select name='status' aria-label='{% trans "Change application status" %}' class='form-control teamshifts-status-dropdown {% if person.status == "pending" %}label-warning{% elif person.status == "removed" %}label-default{% else %}label-danger{% endif %}' data-current-status='{{ person.status }}' data-email-statuses='accepted,rejected'>
+                        {% for value, label in status_choices %}
+                          {% if value == person.status or value in person.allowed_next_statuses %}
+                            <option value='{{ value }}' {% if value == person.status %}selected{% endif %}>{{ label }}</option>
+                          {% endif %}
+                        {% endfor %}
+                      </select>
+                    </form>
+                  {% elif person.status == 'pending' %}
+                    <span class='label label-warning'>{% trans 'Pending' %}</span>
+                  {% elif person.status == 'accepted' %}
+                    <span class='label label-success'>{% trans 'Accepted' %}</span>
+                  {% elif person.status == 'removed' %}
+                    <span class='label label-default'>{% trans 'Removed' %}</span>
+                  {% else %}
+                    <span class='label label-danger'>{% trans 'Rejected' %}</span>
+                  {% endif %}
+                  {% if person.added_by_organizer %}
+                    <br><small class='text-muted'>{% trans 'Added by organizer' %}</small>
+                  {% endif %}
+                </td>
+                {% for val in person.dynamic_values %}
+                  <td class='ts-wrap-cell'>{{ val|default:'—' }}</td>
+                {% endfor %}
+                {% if show_member_columns %}
+                  <td>
+                    {% for assignment in person.user.event_assignments %}
+                      {% if assignment.role %}
+                        {% ifchanged assignment.role.id %}
+                          <span class='label label-default'>{{ assignment.role.name }}</span>
+                        {% endifchanged %}
+                      {% endif %}
+                    {% empty %}
+                      —
+                    {% endfor %}
+                  </td>
+                  <td>{% if person.shifts_assigned or person.status == 'accepted' %}{{ person.shifts_assigned }}{% else %}—{% endif %}</td>
+                  <td>
+                    {% if person.shifts_assigned %}
+                      <span class="label {% if person.shifts_checked_in == person.shifts_assigned %}label-success{% elif person.shifts_checked_in %}label-primary{% else %}label-default{% endif %}">
+                        {{ person.shifts_checked_in }}/{{ person.shifts_assigned }}
+                      </span>
+                    {% else %}
+                      —
+                    {% endif %}
+                  </td>
+                  <td>{{ person.hours_scheduled|default:'—' }}</td>
+                  {% if vouchers_enabled %}
+                    <td>
+                      {% with va=person.voucher_assignment %}
+                        {% if va and va.status == 'claimed' %}
+                          <span class='label label-success'>{% trans 'Claimed' %}</span>
+                        {% elif va and va.status == 'sent' %}
+                          <span class='label label-info'>{% trans 'Sent — not claimed' %}</span>
+                          {% if va.sent_at %}
+                            {% timezone request.event.timezone %}
+                              {% now 'Y' as current_year %}
+                              <small class='text-muted ts-voucher-sent-date' title='{{ va.sent_at|date:"j M Y H:i T" }}' data-toggle='tooltip'>
+                                {% if va.sent_at|date:'Y' == current_year %}
+                                  {% blocktrans trimmed with sent=va.sent_at|date:'j M' %}Sent {{ sent }}{% endblocktrans %}
+                                {% else %}
+                                  {% blocktrans trimmed with sent=va.sent_at|date:'j M Y' %}Sent {{ sent }}{% endblocktrans %}
+                                {% endif %}
+                              </small>
+                            {% endtimezone %}
+                          {% endif %}
+                        {% elif person.status == 'accepted' %}
+                          <span class='label label-default'>{% trans 'Not sent' %}</span>
+                        {% else %}
+                          —
+                        {% endif %}
+                      {% endwith %}
+                    </td>
+                  {% endif %}
+                  <td>
+                    {% with cert=person.certificate status=person.certificate_status %}
+                      {% if person.status == 'accepted' or cert %}
+                        <span class='label {{ status.label_class }}'>{{ status.label }}</span>
+                        {% if cert.notified_at %}
+                          {% timezone request.event.timezone %}
+                            {% now 'Y' as current_year %}
+                            <small class='text-muted ts-certificate-sent-date' title='{{ cert.notified_at|date:"j M Y H:i T" }}' data-toggle='tooltip'>
+                              {% if cert.notified_at|date:'Y' == current_year %}
+                                {% blocktrans trimmed with sent=cert.notified_at|date:'j M' %}Sent {{ sent }}{% endblocktrans %}
+                              {% else %}
+                                {% blocktrans trimmed with sent=cert.notified_at|date:'j M Y' %}Sent {{ sent }}{% endblocktrans %}
+                              {% endif %}
+                            </small>
+                          {% endtimezone %}
+                        {% endif %}
+                      {% else %}
+                        —
+                      {% endif %}
+                    {% endwith %}
+                  </td>
+                  <td>
+                    {% if person.status == 'accepted' %}
+                      <form method='post' action='{% url "plugins:teamshifts:member_toggle_arrived" organizer=request.organizer.slug event=request.event.slug pk=person.pk %}' class='toggle-arrived-form'>
+                        {% csrf_token %}
+                        <button type='submit' class='btn btn-sm {% if person.arrived %}btn-success{% else %}btn-default{% endif %}'>
+                          {% if person.arrived %}
+                            <i class='fa fa-check'></i> {% trans 'Arrived' %}
+                          {% else %}
+                            <i class='fa fa-times'></i> {% trans 'Not arrived' %}
+                          {% endif %}
+                        </button>
+                      </form>
+                    {% else %}
+                      —
+                    {% endif %}
+                  </td>
+                {% endif %}
+                <td class='text-nowrap'>{{ person.created_at|date:'SHORT_DATETIME_FORMAT' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% include 'pretixcontrol/pagination.html' %}
+    {% else %}
+      <div class='empty-collection'>
+        <p>
+          {% if current_status or search or request.GET.role or request.GET.hours or request.GET.voucher or request.GET.certificate %}
+            {% trans 'Nobody matches these filters.' %}
+          {% else %}
+            {% trans 'Nobody has applied or been added yet.' %}
+          {% endif %}
+        </p>
+        {% if can_manage_applicants %}
+          <a href='{% url "plugins:teamshifts:member_add" organizer=request.organizer.slug event=request.event.slug %}' class='btn btn-primary btn-lg'>
+            <i class='fa fa-plus'></i> {% trans 'Add member' %}
+          </a>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

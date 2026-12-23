@@ -79,9 +79,11 @@ def neutralize_formula(value):
     return value
 
 
-class MembersExporter(ListExporter):
-    identifier = "teamshifts_members"
-    verbose_name = gettext_lazy("Members")
+class PeopleExporter(ListExporter):
+    """Applicants and team members as listed on the People page, with the same filters."""
+
+    identifier = "teamshifts_people"
+    verbose_name = gettext_lazy("People")
 
     def __init__(self, event, members, progress_callback=lambda v: None):
         super().__init__(event, progress_callback)
@@ -95,7 +97,7 @@ class MembersExporter(ListExporter):
 
     def get_filename(self):
         today = datetime.now(self.event.tz).strftime("%Y-%m-%d")
-        return f"{self.event.slug}-members-{today}"
+        return f"{self.event.slug}-people-{today}"
 
     def get_header(self, questions) -> list[str]:
         fixed = [

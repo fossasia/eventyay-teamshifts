@@ -43,7 +43,7 @@ def cfm(event):
 
 
 def _url(event):
-    return reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    return reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
 
 
 def _apply(event, name, email, **fields):
@@ -73,7 +73,7 @@ def _answer(event, application, question, answer):
 def _names(client, event, sort):
     response = client.get(_url(event), {"sort": sort})
     assert response.status_code == 200
-    return [app.user.fullname for app in response.context["applications"]], response
+    return [app.user.fullname for app in response.context["people"]], response
 
 
 def _assert_sorted(client, event, sort, expected):
@@ -224,17 +224,24 @@ def test_every_shown_column_gets_sort_links(coordinator_client, event, cfm):
     response = coordinator_client.get(_url(event))
     content = response.content.decode()
 
-    assert [col["sort_key"] for col in response.context["columns"]] == ["user__fullname", f"question_{question.pk}", "user__email", "phone"]
+    # Name and email are always shown; the form's other fields follow in form order, at most two of them.
+    assert [col["sort_key"] for col in response.context["columns"]] == [f"question_{question.pk}", "phone"]
 
     # Each header's own arrows must point at that column's sort key, in header order.
     thead = content.split("<thead>", 1)[1].split("</thead>", 1)[0]
-    headers = re.findall(r"<th\b[^>]*>(.*?)</th>", thead, flags=re.S)[1:-1]  # skip the checkbox and actions columns
+    headers = re.findall(r"<th\b[^>]*>(.*?)</th>", thead, flags=re.S)[1:]  # skip the checkbox column
     expected = [
-        ("Name", "user__fullname"),
-        ("Newly added question", f"question_{question.pk}"),
+        ("Name", "name_sort"),
         ("Email", "user__email"),
-        ("Phone", "phone"),
         ("Status", "status"),
+        ("Newly added question", f"question_{question.pk}"),
+        ("Phone", "phone"),
+        ("Role", "role_sort"),
+        ("Shifts assigned", "shifts_assigned"),
+        ("Check-in", "shifts_checked_in"),
+        ("Hours scheduled", "hours_sort"),
+        ("Certificate", "certificate_sort"),
+        ("Arrived", "arrived"),
         ("Applied", "created_at"),
     ]
     assert len(headers) == len(expected)
@@ -279,8 +286,9 @@ def test_email_is_not_sortable_when_emails_are_hidden(hidden_email_lead_client, 
 
 
 @pytest.mark.django_db
-def test_sidebar_calls_the_page_applications(coordinator_client, event, cfm):
+def test_sidebar_has_one_people_entry(coordinator_client, event, cfm):
     content = coordinator_client.get(_url(event)).content.decode()
 
-    assert '<span class="sidebar-text">Applications</span>' in content
-    assert "Applicants" not in content
+    assert '<span class="sidebar-text">People</span>' in content
+    assert '<span class="sidebar-text">Applications</span>' not in content
+    assert '<span class="sidebar-text">Members</span>' not in content

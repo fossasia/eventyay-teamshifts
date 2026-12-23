@@ -251,19 +251,25 @@ urlpatterns = [
         name="question_delete",
     ),
     path(
+        "teamshifts/event/<orgslug:organizer>/<slug:event>/people/",
+        views.PeopleListView.as_view(),
+        name="people",
+    ),
+    path(
+        "teamshifts/event/<orgslug:organizer>/<slug:event>/people/download/",
+        views.PeopleExportView.as_view(),
+        name="people_download",
+    ),
+    # The former Applications and Members pages, now filters of the People list.
+    path(
         "teamshifts/event/<orgslug:organizer>/<slug:event>/applications/",
-        views.ApplicationListView.as_view(),
+        views.LegacyPeopleListRedirectView.as_view(),
         name="applications",
     ),
     path(
         "teamshifts/event/<orgslug:organizer>/<slug:event>/members/",
-        views.MembersListView.as_view(),
+        views.LegacyPeopleListRedirectView.as_view(status="accepted"),
         name="members",
-    ),
-    path(
-        "teamshifts/event/<orgslug:organizer>/<slug:event>/members/download/",
-        views.MembersExportView.as_view(),
-        name="members_download",
     ),
     path(
         "teamshifts/event/<orgslug:organizer>/<slug:event>/members/add/",

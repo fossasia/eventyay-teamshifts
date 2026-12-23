@@ -79,7 +79,7 @@ def test_bulk_action_updates_all_selected_pending_applications(
     with tc.captureOnCommitCallbacks(execute=True):
         response = client.post(url, {"action": action, "application_ids": app_ids})
 
-    expected_url = reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    expected_url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     assert response.status_code == 302
     assert response.url == expected_url
 
@@ -93,8 +93,8 @@ def test_bulk_action_updates_all_selected_pending_applications(
 @pytest.mark.django_db
 @patch("teamshifts.views.queue_lifecycle_email")
 def test_bulk_action_allows_changing_already_decided_applications(mock_queue, client, event, team_role, pending_applications, orga_user, settings):
-    """Bulk actions must still work on applications that were already accepted/rejected,
-    so decisions can be revisited later (not just while pending)."""
+    """Bulk actions must still work on applications that were already rejected, so decisions
+    can be revisited later (not just while pending). Accepted members leave only through Remove from team."""
     settings.SITE_URL = "https://testserver"
     client.force_login(orga_user)
 

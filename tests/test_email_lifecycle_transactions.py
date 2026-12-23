@@ -154,7 +154,7 @@ def test_application_status_view_queues_accepted_email(mock_queue, client, event
     with tc.captureOnCommitCallbacks(execute=True):
         response = client.post(url, {"status": ApplicationStatus.ACCEPTED})
 
-    expected_url = reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    expected_url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     assert response.status_code == 302
     assert response.url == expected_url, f"Expected redirect to {expected_url}, but got {response.url}"
 
@@ -178,7 +178,7 @@ def test_application_status_view_queues_rejected_email(mock_queue, client, event
     with tc.captureOnCommitCallbacks(execute=True):
         response = client.post(url, {"status": ApplicationStatus.REJECTED})
 
-    expected_url = reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    expected_url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     assert response.status_code == 302
     assert response.url == expected_url, f"Expected redirect to {expected_url}, but got {response.url}"
 
@@ -215,8 +215,9 @@ def test_application_status_view_no_email_for_pending_reset(mock_queue, client, 
     settings.SITE_URL = "https://testserver"
     client.force_login(orga_user)
 
+    # Accepted members can't be reset (they leave through Remove from team), so reset a rejected application.
     with scope(event=event):
-        pending_application.status = ApplicationStatus.ACCEPTED
+        pending_application.status = ApplicationStatus.REJECTED
         pending_application.save()
 
     url = reverse(

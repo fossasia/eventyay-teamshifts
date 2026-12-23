@@ -25,11 +25,12 @@ A plugin for [eventyay](https://github.com/fossasia/eventyay) that will provide 
 
 ## Development Setup
 
-1. Make sure you have a working [eventyay development setup](https://github.com/fossasia/eventyay?tab=readme-ov-file#getting-started).
+1. Follow the [Python-based Eventyay development setup](https://github.com/fossasia/eventyay?tab=readme-ov-file#python-based-local-development).
 
 2. Clone this repository:
    ```bash
    git clone https://github.com/fossasia/eventyay-teamshifts
+   cd eventyay-teamshifts
    ```
 
 3. Activate the virtual environment you use for eventyay development.
@@ -39,7 +40,7 @@ A plugin for [eventyay](https://github.com/fossasia/eventyay) that will provide 
    uv pip install -e .
    ```
 
-5. Run migrations:
+5. With the same virtual environment active, change to the Eventyay checkout's `app/` directory and run migrations there:
    ```bash
    python manage.py migrate
    ```
@@ -48,32 +49,28 @@ A plugin for [eventyay](https://github.com/fossasia/eventyay) that will provide 
 
 ## Code Style
 
-This plugin enforces code style via `ruff` (import sorting + formatting) and `flake8`. CI runs these checks automatically on every PR.
+CI checks import sorting and formatting with Ruff. Run the following commands from the TeamShifts checkout:
 
 To check locally:
 
 ```bash
-ruff check --select I .
-ruff format --check .
-flake8 .
+uv run ruff check --select I .
+uv run ruff format --check .
 ```
 
 To auto-fix:
 
 ```bash
-ruff check --select I --fix .
-ruff format .
-```
-
-To enforce checks automatically before each commit:
-
-```bash
-./.install-hooks.sh
+uv run ruff check --select I --fix .
+uv run ruff format .
 ```
 
 ## Running Tests
 
+Run tests from the TeamShifts checkout using the Eventyay virtual environment and its test database. Install the plugin's test dependencies in that environment if they are missing:
+
 ```bash
+uv pip install -e ".[test]"
 pytest tests/
 ```
 

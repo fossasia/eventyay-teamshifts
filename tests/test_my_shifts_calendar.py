@@ -325,3 +325,18 @@ def test_certificates_panel_lists_each_event_once(client, user, event, assignmen
     assert response.context["certificate_events"] == [event]
     certificate_url = reverse("plugins:teamshifts:my_shifts_certificate_download", kwargs={"event_id": event.pk})
     assert response.content.decode().count(f'href="{certificate_url}"') == 1
+
+
+@pytest.mark.django_db
+def test_certificates_panel_covers_events_on_later_pages(client, user, event, second_event):
+    for index in range(25):
+        make_assignment(event, user, name=f"Shift {index}", role_name=f"Role {index}")
+    make_assignment(second_event, user)
+    with scopes_disabled():
+        application = TeamMemberApplication.objects.create(event=second_event, user=user, status=ApplicationStatus.ACCEPTED)
+        MemberCertificate.objects.create(application=application, file="certificate.pdf", notified_at=now())
+    client.force_login(user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_global"))
+    assert response.status_code == 200
+    assert all(assignment.shift.event_id == event.pk for assignment in response.context["assignments"])
+    assert response.context["certificate_events"] == [second_event]

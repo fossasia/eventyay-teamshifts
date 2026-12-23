@@ -78,6 +78,7 @@ from .forms import (
     EmailComposeForm,
     EmailQueueEditForm,
     EmailTemplateForm,
+    MyShiftsFilterForm,
     SelfSignupCloseForm,
     ShiftForm,
     ShiftLocationForm,
@@ -100,6 +101,7 @@ from .models import (
     CallForTeamMembers,
     CertificateStatus,
     EmailTemplateRoles,
+    MemberCertificate,
     MemberVoucher,
     QuestionVariant,
     Shift,
@@ -406,14 +408,23 @@ class TeamRoleListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, Sor
     def post(self, request, *args, **kwargs):
         if not has_teamshifts_permission(request.user, request.organizer, request.event, "can_teamshifts_create_roles", request=request):
             raise PermissionDenied(_("You do not have permission to create roles."))
-        form = TeamRoleForm(request.POST)
-        if form.is_valid():
-            role = form.save(commit=False)
-            role.event = request.event
-            with scope(event=request.event):
-                role.save()
-            messages.success(request, _("Role '%s' created.") % role.name)
-            return redirect("plugins:teamshifts:roles", organizer=request.organizer.slug, event=request.event.slug)
+        with scope(event=request.event):
+            form = TeamRoleForm(request.POST)
+            form.instance.event = request.event
+            if form.is_valid():
+                role = form.save(commit=False)
+                role.event = request.event
+                try:
+                    with transaction.atomic():
+                        role.save()
+                except IntegrityError:
+                    if TeamRole.objects.filter(event=request.event, name=role.name).exists():
+                        form.add_error("name", _("A role with this name already exists for this event."))
+                    else:
+                        raise
+                else:
+                    messages.success(request, _("Role '%s' created.") % role.name)
+                    return redirect("plugins:teamshifts:roles", organizer=request.organizer.slug, event=request.event.slug)
         with scope(event=request.event):
             ordering = request.GET.get("sort", "")
             sort_field = ordering[1:] if ordering.startswith("-") else ordering
@@ -4373,14 +4384,16 @@ class ShiftCheckOutView(LoginRequiredMixin, View):
         return JsonResponse({"status": "ok", "ended_at": assignment.ended_at.isoformat()})
 
 
-class MyShiftsGlobalView(LoginRequiredMixin, TemplateView):
+class MyShiftsGlobalView(LoginRequiredMixin, PaginationMixin, ListView):
     template_name = "teamshifts/my_shifts_global.html"
+    context_object_name = "assignments"
+    paginate_by = 25
 
-    def get_context_data(self, **kwargs):
-        from .forms import MyShiftsFilterForm
+    @cached_property
+    def filter_form(self):
+        return MyShiftsFilterForm(self.request.GET, user=self.request.user)
 
-        ctx = super().get_context_data(**kwargs)
-        filter_form = MyShiftsFilterForm(self.request.GET, user=self.request.user)
+    def get_queryset(self):
         with scopes_disabled():
             qs = (
                 ShiftAssignment.objects.filter(
@@ -4396,31 +4409,33 @@ class MyShiftsGlobalView(LoginRequiredMixin, TemplateView):
                     "role",
                     "assigned_by",
                 )
-                .order_by("shift__event__name", "shift__event_id", "shift__start_time")
+                .order_by("shift__event__name", "shift__event_id", "shift__start_time", "pk")
             )
 
-            filtered_event = None
-            if filter_form.is_valid():
-                filtered_event = filter_form.cleaned_data.get("event")
-                search = filter_form.cleaned_data.get("search")
-                if filtered_event:
-                    qs = qs.filter(shift__event=filtered_event)
+            if self.filter_form.is_valid():
+                event = self.filter_form.cleaned_data.get("event")
+                search = self.filter_form.cleaned_data.get("search")
+                if event:
+                    qs = qs.filter(shift__event=event)
                 if search:
                     qs = qs.filter(shift__name__icontains=search)
 
-        assignments = list(qs)
-        ctx["assignments"] = assignments
-        ctx["filter_form"] = filter_form
+            return qs
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx["filter_form"] = self.filter_form
+
+        assignments = ctx["assignments"]
         event_ids = {assignment.shift.event_id for assignment in assignments}
         with scopes_disabled():
-            from .models import MemberCertificate
-
+            # Certificates are listed above the table, so they cover every page of the filtered list.
+            listed_event_ids = set(self.object_list.values_list("shift__event_id", flat=True))
             cert_event_ids = set(
                 MemberCertificate.objects.filter(
                     Q(notified_at__isnull=False) | Q(downloaded_at__isnull=False),
                     application__user=self.request.user,
-                    application__event_id__in=event_ids,
+                    application__event_id__in=listed_event_ids,
                     file__isnull=False,
                 )
                 .exclude(file="")
@@ -4440,13 +4455,12 @@ class MyShiftsGlobalView(LoginRequiredMixin, TemplateView):
             )
             # The calendar leaves out events the member was removed from, as get_member_assignments does.
             calendar_event_ids = event_ids - {row["event_id"] for row in removed_event_ids(self.request.user)}
+            ctx["certificate_events"] = list(Event.objects.filter(pk__in=cert_event_ids).order_by("name", "pk"))
         ctx["checkout_event_ids"] = checkout_event_ids
         ctx["published_event_ids"] = published_event_ids
         ctx["now"] = now()
 
-        events = {assignment.shift.event_id: assignment.shift.event for assignment in assignments}
-        ctx["certificate_events"] = [event for event_id, event in events.items() if event_id in cert_event_ids]
-
+        filtered_event = self.filter_form.cleaned_data.get("event") if self.filter_form.is_valid() else None
         token = get_or_create_calendar_token(self.request.user)
         ctx["calendar_event"] = filtered_event
         ctx["calendar_links"] = _my_shifts_calendar_links(token.token, filtered_event.pk if filtered_event else None)

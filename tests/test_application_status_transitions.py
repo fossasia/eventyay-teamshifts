@@ -1,10 +1,11 @@
-"""Status changes on the Applications page must not take people off the team without the Remove from team flow,
+"""Status changes on the People page must not take people off the team without the Remove from team flow,
 and must not treat people an organizer added as applicants."""
 
 from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from bs4 import BeautifulSoup
 from django.test import TestCase
 from django.urls import reverse
 from django.utils.timezone import now
@@ -176,7 +177,7 @@ def test_bulk_reject_skips_members_and_organizer_added_people(mock_queue, coordi
     assert [call.args[0].pk for call in mock_queue.call_args_list] == [pending.pk]
     assert [str(message) for message in response.wsgi_request._messages] == [
         "1 applications rejected and emails queued.",
-        "1 team member was skipped. Use Remove from team on the Members page to take them off the team.",
+        "1 team member was skipped. Use Remove from team to take them off the team.",
         "1 person added by an organizer was skipped, as they did not apply.",
     ]
 
@@ -189,7 +190,7 @@ def test_bulk_reject_of_only_members_changes_nothing_and_says_why(mock_queue, co
     assert _status(member) == ApplicationStatus.ACCEPTED
     mock_queue.assert_not_called()
     assert [str(message) for message in response.wsgi_request._messages] == [
-        "1 team member was skipped. Use Remove from team on the Members page to take them off the team.",
+        "1 team member was skipped. Use Remove from team to take them off the team.",
     ]
 
 
@@ -207,20 +208,20 @@ def test_bulk_accept_sends_each_person_the_right_email(mock_queue, coordinator, 
     }
 
 
+def _status_options(page, application):
+    """The statuses the dropdown of this application offers, or None when it shows no dropdown."""
+    form = BeautifulSoup(page, "html.parser").find("form", id=f"status-form-{application.pk}")
+    return None if form is None else {option["value"] for option in form.find_all("option")}
+
+
 @pytest.mark.django_db
 def test_status_dropdowns_only_offer_allowed_changes(coordinator, event, member, pending, removed_organizer_added):
-    page = coordinator.get(_url("applications", event)).content.decode()
+    page = coordinator.get(_url("people", event)).content.decode()
 
-    # A self-applied member is listed with a badge instead of a dropdown; the pending applicant keeps theirs.
-    assert f'id="status-form-{member.pk}"' not in page
-    assert f'id="status-form-{pending.pk}"' in page
-    assert f'id="status-form-{removed_organizer_added.pk}"' in page
-
-    removed_form = page.split(f'id="status-form-{removed_organizer_added.pk}"')[1].split("</form>")[0]
-    assert 'value="accepted"' in removed_form
-    assert 'value="removed"' in removed_form
-    assert 'value="rejected"' not in removed_form
-    assert 'value="pending"' not in removed_form
+    # A member is listed with a badge instead of a dropdown; they leave through Remove from team.
+    assert _status_options(page, member) is None
+    assert _status_options(page, pending) == {"pending", "accepted", "rejected"}
+    assert _status_options(page, removed_organizer_added) == {"removed", "accepted"}
 
     detail = coordinator.get(_url("application_detail", event, pk=member.pk)).content.decode()
-    assert 'id="detail-status-form"' not in detail
+    assert BeautifulSoup(detail, "html.parser").find("form", id="detail-status-form") is None

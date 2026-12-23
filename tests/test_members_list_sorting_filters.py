@@ -37,7 +37,7 @@ def orga_user(event, user):
 
 
 def _members_url(event):
-    return reverse("plugins:teamshifts:members", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    return reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
 
 
 def _make_member(event, email, fullname, arrived=False):
@@ -86,12 +86,13 @@ def members(event):
 
 
 def _names(response):
-    return [member.user.fullname for member in response.context["members"]]
+    return [member.user.fullname for member in response.context["people"]]
 
 
 def _get(client, event, orga_user, **params):
+    """The People list filtered to accepted team members, which is where the former Members page now leads."""
     client.force_login(orga_user)
-    return client.get(_members_url(event), params)
+    return client.get(_members_url(event), {"status": "accepted", **params})
 
 
 @pytest.mark.django_db
@@ -170,7 +171,7 @@ def test_blank_full_name_sorts_by_the_email_the_table_shows(client, event, orga_
     _make_member(event, "bcd@example.com", "")
 
     def shown(response):
-        return [member.user.fullname or member.user.email for member in response.context["members"]]
+        return [member.user.fullname or member.user.email for member in response.context["people"]]
 
     assert shown(_get(client, event, orga_user)) == ["Alice", "bcd@example.com", "bob", "Carol"]
     assert shown(_get(client, event, orga_user, sort="-name_sort")) == ["Carol", "bob", "bcd@example.com", "Alice"]

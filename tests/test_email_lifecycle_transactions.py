@@ -154,7 +154,7 @@ def test_application_status_view_queues_accepted_email(mock_queue, client, event
     with tc.captureOnCommitCallbacks(execute=True):
         response = client.post(url, {"status": ApplicationStatus.ACCEPTED})
 
-    expected_url = reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    expected_url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     assert response.status_code == 302
     assert response.url == expected_url, f"Expected redirect to {expected_url}, but got {response.url}"
 
@@ -178,7 +178,7 @@ def test_application_status_view_queues_rejected_email(mock_queue, client, event
     with tc.captureOnCommitCallbacks(execute=True):
         response = client.post(url, {"status": ApplicationStatus.REJECTED})
 
-    expected_url = reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    expected_url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     assert response.status_code == 302
     assert response.url == expected_url, f"Expected redirect to {expected_url}, but got {response.url}"
 

@@ -79,7 +79,7 @@ def test_bulk_action_updates_all_selected_pending_applications(
     with tc.captureOnCommitCallbacks(execute=True):
         response = client.post(url, {"action": action, "application_ids": app_ids})
 
-    expected_url = reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    expected_url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     assert response.status_code == 302
     assert response.url == expected_url
 

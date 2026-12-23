@@ -9,7 +9,7 @@ from django_scopes import scope
 from eventyay.base.models import Team
 from openpyxl import load_workbook
 
-from teamshifts.exporters import MembersExporter, format_answer, format_hours
+from teamshifts.exporters import PeopleExporter, format_answer, format_hours
 from teamshifts.models import (
     ApplicationStatus,
     CallForTeamMembers,
@@ -53,7 +53,7 @@ def lead_user(event, django_user_model):
 
 
 def _url(event):
-    return reverse("plugins:teamshifts:members_download", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    return reverse("plugins:teamshifts:people_download", kwargs={"organizer": event.organizer.slug, "event": event.slug})
 
 
 def _member(event, django_user_model, email, fullname="", **kwargs):
@@ -110,7 +110,7 @@ def test_xlsx_stores_formula_like_text_as_string(client, event, cfm, orga_user, 
 
 @pytest.mark.django_db
 def test_exporter_filename_uses_event_slug_and_date(event):
-    assert MembersExporter(event, []).get_filename().startswith(f"{event.slug}-members-")
+    assert PeopleExporter(event, []).get_filename().startswith(f"{event.slug}-people-")
 
 
 @pytest.mark.django_db
@@ -132,7 +132,7 @@ def test_download_xlsx_contains_members_and_answers(client, event, cfm, orga_use
     client.force_login(orga_user)
     response = client.get(_url(event), {"_format": "xlsx"})
     assert response.status_code == 200
-    assert response["Content-Disposition"].startswith(f'attachment; filename="{event.slug}-members-')
+    assert response["Content-Disposition"].startswith(f'attachment; filename="{event.slug}-people-')
     assert response["Content-Disposition"].endswith('.xlsx"')
     rows = _rows(response)
     header = rows[0]
@@ -184,7 +184,7 @@ def test_download_role_filter_limits_members(client, event, cfm, orga_user, djan
 
 @pytest.mark.django_db
 def test_download_follows_the_selected_sort(client, event, cfm, orga_user, django_user_model):
-    """The file lists members in the order of the Members page: emails and hours do not follow the name order."""
+    """The file lists members in the order of the People list filtered to members: emails and hours do not follow the name order."""
     with scope(event=event):
         role = TeamRole.objects.create(event=event, name="Volunteer")
         alice = _member(event, django_user_model, "c-alice@example.com", "Alice")
@@ -198,7 +198,7 @@ def test_download_follows_the_selected_sort(client, event, cfm, orga_user, djang
     emails = ["a-bob@example.com", "b-carol@example.com", "c-alice@example.com"]
 
     def listed(**params):
-        body = client.get(_url(event), {"_format": "default", **params}).content.decode("utf-8-sig")
+        body = client.get(_url(event), {"_format": "default", "status": "accepted", **params}).content.decode("utf-8-sig")
         return sorted(emails, key=body.index)
 
     by_name = ["c-alice@example.com", "a-bob@example.com", "b-carol@example.com"]
@@ -210,9 +210,9 @@ def test_download_follows_the_selected_sort(client, event, cfm, orga_user, djang
 
 
 @pytest.mark.django_db
-def test_members_page_download_links_keep_the_sort_and_filters(client, event, cfm, orga_user):
+def test_people_page_download_links_keep_the_sort_and_filters(client, event, cfm, orga_user):
     client.force_login(orga_user)
-    members_url = reverse("plugins:teamshifts:members", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    members_url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     response = client.get(members_url, {"sort": "-hours_sort", "hours": "some"})
     for key in ("download_csv_url", "download_xlsx_url"):
         assert "sort=-hours_sort" in response.context[key]
@@ -238,8 +238,8 @@ def test_download_requires_login(client, event, cfm):
 
 
 @pytest.mark.django_db
-def test_members_page_shows_download_only_to_coordinators(client, event, cfm, orga_user, lead_user):
-    members_url = reverse("plugins:teamshifts:members", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+def test_people_page_shows_download_only_to_coordinators(client, event, cfm, orga_user, lead_user):
+    members_url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     client.force_login(orga_user)
     assert "_format=xlsx" in client.get(members_url).content.decode()
     client.force_login(lead_user)
@@ -259,8 +259,8 @@ def test_download_ignores_invalid_role_filter(client, event, cfm, orga_user, dja
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("role", ["99999999999999999999", "\u00b2"])
-def test_members_page_ignores_invalid_role_filter(client, event, cfm, orga_user, role):
-    members_url = reverse("plugins:teamshifts:members", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+def test_people_page_ignores_invalid_role_filter(client, event, cfm, orga_user, role):
+    members_url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     client.force_login(orga_user)
     assert client.get(members_url, {"role": role}).status_code == 200
 

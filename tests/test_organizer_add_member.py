@@ -1,3 +1,4 @@
+import re
 from unittest.mock import patch
 
 import pytest
@@ -146,7 +147,7 @@ def test_member_add_view_creates_member(mock_queue, client, event, call_for_team
 
 
 @pytest.mark.django_db
-def test_organizer_added_member_excluded_from_applicants_list(client, event, call_for_team_members, orga_user, django_user_model, settings):
+def test_people_list_shows_applicants_and_organizer_added_members_together(client, event, call_for_team_members, orga_user, django_user_model, settings):
     settings.SITE_URL = "https://testserver"
     with scope(event=event):
         applicant = django_user_model.objects.create_user(email="applicant@example.com", password="x", fullname="Applicant")
@@ -162,12 +163,15 @@ def test_organizer_added_member_excluded_from_applicants_list(client, event, cal
     add_member_from_organizer(event=event, form=form)
 
     client.force_login(orga_user)
-    url = reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
     response = client.get(url)
     assert response.status_code == 200
-    emails = {app.user.email for app in response.context["applications"]}
-    assert "applicant@example.com" in emails
-    assert "orgmember@example.com" not in emails
+    emails = {app.user.email for app in response.context["people"]}
+    assert emails == {"applicant@example.com", "orgmember@example.com"}
+    # Someone an organizer added is told apart from the applicants and offers no status change.
+    assert response.content.decode().count("Added by organizer") == 1
+    organizer_added = next(app for app in response.context["people"] if app.user.email == "orgmember@example.com")
+    assert not re.search(rf"id=[\"']status-form-{organizer_added.pk}[\"']", response.content.decode())
 
 
 @pytest.mark.django_db
@@ -183,10 +187,10 @@ def test_organizer_added_member_appears_on_members_list(client, event, call_for_
     add_member_from_organizer(event=event, form=form)
 
     client.force_login(orga_user)
-    url = reverse("plugins:teamshifts:members", kwargs={"organizer": event.organizer.slug, "event": event.slug})
-    response = client.get(url)
+    url = reverse("plugins:teamshifts:people", kwargs={"organizer": event.organizer.slug, "event": event.slug})
+    response = client.get(url, {"status": "accepted"})
     assert response.status_code == 200
-    emails = {member.user.email for member in response.context["members"]}
+    emails = {member.user.email for member in response.context["people"]}
     assert "orgmember2@example.com" in emails
 
 
@@ -324,7 +328,7 @@ def test_saved_legacy_phone_still_renders_in_organizer_views(client, event, call
 
     client.force_login(orga_user)
     kwargs = {"organizer": event.organizer.slug, "event": event.slug}
-    list_response = client.get(reverse("plugins:teamshifts:applications", kwargs=kwargs))
+    list_response = client.get(reverse("plugins:teamshifts:people", kwargs=kwargs))
     detail_response = client.get(reverse("plugins:teamshifts:application_detail", kwargs={**kwargs, "pk": application.pk}))
 
     assert list_response.status_code == 200

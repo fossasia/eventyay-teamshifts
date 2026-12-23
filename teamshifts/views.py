@@ -67,7 +67,7 @@ from eventyay.control.forms.orders import ExporterForm
 from eventyay.control.views import PaginationMixin
 from eventyay.multidomain.urlreverse import build_absolute_uri
 
-from .exporters import EXPORT_FORMAT_CSV, EXPORT_FORMAT_XLSX, MembersExporter, MyShiftsICalExporter, build_shift_schedule_exporters
+from .exporters import EXPORT_FORMAT_CSV, EXPORT_FORMAT_XLSX, MyShiftsICalExporter, PeopleExporter, build_shift_schedule_exporters
 from .forms import (
     MAX_SHIFTS_PER_ACTION,
     MIN_FINAL_SHIFT_MINUTES,
@@ -948,24 +948,31 @@ class CastToNumeric(Func):
     output_field = DecimalField()
 
 
-class ApplicationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, PaginationMixin, Sortable, ListView):
-    permission = None
-    template_name = "teamshifts/applications.html"
-    context_object_name = "applications"
-    default_sort_field = "-created_at"
-    secondary_sort = {
-        # An unknown sort key (e.g. a column that is no longer shown) falls back to the default order.
-        "": ["-created_at", "-pk"],
-        "user__fullname": ["pk"],
-        "status": ["pk"],
-        "created_at": ["pk"],
-    }
-    # How many application fields are shown as columns, in the order set on the form.
-    MAX_FIELD_COLUMNS = 4
+MAX_DB_INTEGER = 2147483647
+
+# Filters and sort of the People list that a form posted from it carries back, so the organizer returns to the same view.
+# The page is left out: an action can shrink a filtered list, and a page past the end is a 404.
+PEOPLE_LIST_PARAMS = ("q", "status", "role", "voucher", "certificate", "hours", "sort", "page_size")
+
+
+def people_list_url(request, keep_filters=False, **params) -> str:
+    url = reverse("plugins:teamshifts:people", kwargs={"organizer": request.event.organizer.slug, "event": request.event.slug})
+    query = {key: request.GET[key] for key in PEOPLE_LIST_PARAMS if keep_filters and request.GET.get(key)}
+    query.update(params)
+    return f"{url}?{urlencode(query)}" if query else url
+
+
+class PeopleQuerysetMixin(Sortable):
+    """Everyone who applied or was added to the team, with the team member figures of each one.
+
+    Shared by the People list and its download, so both list the same people in the same order.
+    """
+
+    HOURS_FILTER_CHOICES = (("none", _("No hours scheduled")), ("some", _("Has hours scheduled")))
+    # How many application form fields besides name and email are shown as columns, in the order set on the form.
+    MAX_FIELD_COLUMNS = 2
     # Sort key of each built-in field column. Custom question columns use QUESTION_SORT_PREFIX + question pk.
     BUILTIN_COLUMN_SORT_KEYS = {
-        "full_name": "user__fullname",
-        "email": "user__email",
         "phone": "phone",
         "availability": "availability_notes",
     }
@@ -975,9 +982,43 @@ class ApplicationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
     # With the exponent capped at 4 digits, this keeps every cast within PostgreSQL's numeric range.
     MAX_NUMBER_ANSWER_LENGTH = 1000
 
+    secondary_sort = {
+        # An unknown sort key falls back to the default order.
+        "": ["-created_at", "-pk"],
+        "name_sort": ["user__email", "pk"],
+        "user__email": ["name_sort", "pk"],
+        "status": ["name_sort", "user__email", "pk"],
+        "created_at": ["pk"],
+        "role_sort": ["name_sort", "user__email", "pk"],
+        "shifts_assigned": ["name_sort", "user__email", "pk"],
+        "shifts_checked_in": ["shifts_assigned", "name_sort", "user__email", "pk"],
+        "hours_sort": ["name_sort", "user__email", "pk"],
+        "voucher_sort": ["name_sort", "user__email", "pk"],
+        "certificate_sort": ["name_sort", "user__email", "pk"],
+        "arrived": ["name_sort", "user__email", "pk"],
+    }
+
+    @cached_property
+    def status_filter(self) -> str:
+        status = self.request.GET.get("status", "")
+        return status if status in ApplicationStatus.values else ""
+
+    @property
+    def default_sort_field(self) -> str:
+        # Team members are listed by name, as on the former Members page; everything else newest first.
+        return "name_sort" if self.status_filter == ApplicationStatus.ACCEPTED else "-created_at"
+
+    @cached_property
+    def _can_view_email(self):
+        return can_view_email_addresses(self.request.user, self.request.organizer, self.request.event, request=self.request)
+
+    @cached_property
+    def _vouchers_on(self):
+        return self._vouchers_enabled(self._get_voucher_settings())
+
     @cached_property
     def field_columns(self):
-        """The application field columns shown in the table, each with the key used to sort by it."""
+        """The application form fields shown as columns besides name and email, each with the key used to sort by it."""
         event = self.request.event
         with scope(event=event):
             try:
@@ -986,50 +1027,32 @@ class ApplicationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
             except CallForTeamMembers.DoesNotExist:
                 cfm = None
                 field_order = list(CFM_BUILTIN_FIELD_KEYS)
-
-            can_view_email = can_view_email_addresses(self.request.user, self.request.organizer, event, request=self.request)
             custom_questions = {str(q.pk): q for q in TeamApplicationQuestion.objects.filter(event=event, active=True)}
 
-            active_keys = []
-            for k in field_order:
-                if k == "role":
-                    continue
-                if k == "email" and not can_view_email:
-                    continue
-                if k in CFM_BUILTIN_FIELD_KEYS:
-                    if cfm and getattr(cfm, f"ask_{k}", "optional") == "do_not_ask":
-                        continue
-                    active_keys.append(k)
-                elif str(k) in custom_questions:
-                    active_keys.append(k)
-
-            builtin_labels = {
-                "full_name": _("Name"),
-                "email": _("Email"),
-                "phone": _("Phone"),
-                "availability": _("Availability"),
-            }
+            builtin_labels = {"phone": _("Phone"), "availability": _("Availability")}
             columns = []
-            for raw_key in active_keys[: self.MAX_FIELD_COLUMNS]:
+            for raw_key in field_order:
                 key = str(raw_key)
                 if key in self.BUILTIN_COLUMN_SORT_KEYS:
+                    if cfm and getattr(cfm, f"ask_{key}", "optional") == "do_not_ask":
+                        continue
                     columns.append({"key": key, "label": builtin_labels[key], "sort_key": self.BUILTIN_COLUMN_SORT_KEYS[key]})
                 elif key in custom_questions:
                     question = custom_questions[key]
-                    columns.append(
-                        {
-                            "key": key,
-                            "label": question.question,
-                            "sort_key": f"{self.QUESTION_SORT_PREFIX}{question.pk}",
-                            "question": question,
-                        }
-                    )
+                    columns.append({"key": key, "label": question.question, "sort_key": f"{self.QUESTION_SORT_PREFIX}{question.pk}", "question": question})
+                if len(columns) == self.MAX_FIELD_COLUMNS:
+                    break
             return columns
 
     @property
     def sortable_fields(self):
-        # Only the columns shown are sortable, so email is sortable only for users who may see it.
-        return [col["sort_key"] for col in self.field_columns] + ["status", "created_at"]
+        # Email and voucher columns are only shown to some users, so they are only sortable for them.
+        fields = ["name_sort", "status", "created_at", "role_sort", "shifts_assigned", "shifts_checked_in", "hours_sort", "certificate_sort", "arrived"]
+        if self._can_view_email:
+            fields.append("user__email")
+        if self._vouchers_on:
+            fields.append("voucher_sort")
+        return fields + [col["sort_key"] for col in self.field_columns]
 
     @classmethod
     def _answer_sort_value(cls, question):
@@ -1059,11 +1082,6 @@ class ApplicationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
         for col in self.field_columns:
             if col["sort_key"] != sort_key:
                 continue
-            if sort_key == "user__fullname":
-                # Name keeps the base Sortable handling.
-                return None
-            if sort_key == "user__email":
-                return Lower("user__email")
             if sort_key in ("phone", "availability_notes"):
                 return Lower(NullIf(sort_key, Value(""), output_field=TextField()))
             question = col["question"]
@@ -1079,75 +1097,263 @@ class ApplicationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
             return super().sort_queryset(qs)
         qs = qs.alias(column_sort=expression)
         ordering = F("column_sort").desc(nulls_last=True) if descending else F("column_sort").asc(nulls_last=True)
-        # Applications with the same answer are listed by name.
-        return qs.order_by(ordering, Lower("user__fullname"), "pk")
+        # People with the same answer are listed by name.
+        return qs.order_by(ordering, "name_sort", "pk")
 
     def get_queryset(self):
         event = self.request.event
         with scope(event=event):
-            qs = (
-                TeamMemberApplication.objects.filter(
-                    Q(added_by_organizer=False) | Q(status=ApplicationStatus.REMOVED),
-                    event=event,
-                )
-                .select_related("user")
-                .prefetch_related("answers__question")
-                .order_by("-created_at")
-            )
-            status_filter = self.request.GET.get("status")
+            qs = TeamMemberApplication.objects.filter(event=event).select_related("user", "certificate").prefetch_related("answers__question")
+
+            if self.status_filter:
+                qs = qs.filter(status=self.status_filter)
 
             search = self.request.GET.get("q", "").strip()
-
-            if status_filter in ApplicationStatus.values:
-                qs = qs.filter(status=status_filter)
-
             if search:
-                can_view_email = can_view_email_addresses(self.request.user, self.request.organizer, event, request=self.request)
-                if can_view_email:
+                if self._can_view_email:
                     qs = qs.filter(Q(user__email__icontains=search) | Q(user__fullname__icontains=search))
                 else:
                     qs = qs.filter(Q(user__fullname__icontains=search))
 
-            return self.sort_queryset(qs)
+            role_id = self._parse_role_id(self.request.GET.get("role", ""))
+            if role_id is not None:
+                qs = qs.filter(user_id__in=ShiftAssignment.objects.filter(shift__event=event, role_id=role_id).values("team_member_id"))
+
+            # Hours, voucher and certificate describe team members: without this, "No hours scheduled"
+            # or "Voucher not sent" would also list every applicant.
+            hours = self.request.GET.get("hours", "")
+            # The voucher filter is only shown while vouchers are enabled, so only apply it then.
+            voucher_status = self.request.GET.get("voucher", "")
+            voucher_status = voucher_status if voucher_status in VoucherStatus.values and self._vouchers_on else ""
+            certificate_status = self.request.GET.get("certificate", "")
+            certificate_status = certificate_status if certificate_status in CertificateStatus.values else ""
+            if hours in ("some", "none") or voucher_status or certificate_status:
+                qs = qs.filter(status=ApplicationStatus.ACCEPTED)
+            if voucher_status:
+                qs = qs.filter(self._voucher_status_filter(voucher_status))
+            if certificate_status:
+                qs = qs.filter(self._certificate_status_filter(certificate_status))
+
+            qs = qs.annotate(
+                shifts_assigned=Count("user__shift_assignments", filter=Q(user__shift_assignments__shift__event=event)),
+                shifts_checked_in=Count(
+                    "user__shift_assignments",
+                    filter=Q(user__shift_assignments__shift__event=event, user__shift_assignments__started_at__isnull=False),
+                ),
+                shifts_completed=Count(
+                    "user__shift_assignments",
+                    filter=Q(user__shift_assignments__shift__event=event, user__shift_assignments__ended_at__isnull=False),
+                ),
+                hours_scheduled=Sum(
+                    ExpressionWrapper(
+                        F("user__shift_assignments__shift__end_time") - F("user__shift_assignments__shift__start_time"),
+                        output_field=DurationField(),
+                    ),
+                    filter=Q(user__shift_assignments__shift__event=event),
+                ),
+            ).prefetch_related(
+                Prefetch(
+                    "user__shift_assignments",
+                    queryset=ShiftAssignment.objects.filter(shift__event=event).select_related("role"),
+                    to_attr="event_assignments",
+                ),
+                Prefetch(
+                    "voucher_assignment",
+                    queryset=MemberVoucher.objects.select_related("voucher"),
+                ),
+            )
+
+            # hours_scheduled is an aggregate, so this has to come after the annotation.
+            if hours == "some":
+                qs = qs.filter(hours_scheduled__gt=timedelta(0))
+            elif hours == "none":
+                qs = qs.filter(Q(hours_scheduled__isnull=True) | Q(hours_scheduled=timedelta(0)))
+
+            qs = qs.annotate(
+                # The table shows the email when there is no full name, so sort by what is shown.
+                name_sort=Lower(Coalesce(NullIf("user__fullname", Value("")), "user__email", output_field=CharField())),
+                # Nulls would sort first when descending, so people without roles or hours count as empty.
+                role_sort=Coalesce(Min(Lower("user__shift_assignments__role__name"), filter=Q(user__shift_assignments__shift__event=event)), Value("")),
+                hours_sort=Coalesce(F("hours_scheduled"), Value(timedelta(0)), output_field=DurationField()),
+                # Same order as the certificate status badge: not generated, generated, sent, downloaded.
+                certificate_sort=Case(
+                    When(self._certificate_status_filter(CertificateStatus.DOWNLOADED), then=Value(3)),
+                    When(self._certificate_status_filter(CertificateStatus.SENT), then=Value(2)),
+                    When(self._certificate_status_filter(CertificateStatus.GENERATED), then=Value(1)),
+                    default=Value(0),
+                    output_field=IntegerField(),
+                ),
+                voucher_sort=Case(
+                    When(self._voucher_status_filter(VoucherStatus.CLAIMED), then=Value(2)),
+                    When(voucher_assignment__status=VoucherStatus.SENT, then=Value(1)),
+                    default=Value(0),
+                    output_field=IntegerField(),
+                ),
+            )
+            qs = self.sort_queryset(qs)
+
+        return qs
+
+    @staticmethod
+    def _parse_role_id(raw):
+        raw = raw.strip()
+        # The length check keeps int() away from strings past Python's digit limit, which raise.
+        if not (raw.isascii() and raw.isdigit()) or len(raw) > len(str(MAX_DB_INTEGER)):
+            return None
+        value = int(raw)
+        return value if value <= MAX_DB_INTEGER else None
+
+    @staticmethod
+    def _voucher_status_filter(voucher_status):
+        # A redeemed voucher counts as claimed even before its status has been synced.
+        claimed = Q(voucher_assignment__status=VoucherStatus.CLAIMED) | Q(voucher_assignment__voucher__redeemed__gt=0)
+        if voucher_status == VoucherStatus.CLAIMED:
+            return claimed
+        if voucher_status == VoucherStatus.SENT:
+            return Q(voucher_assignment__status=VoucherStatus.SENT) & ~claimed
+        return (Q(voucher_assignment__isnull=True) | Q(voucher_assignment__status=VoucherStatus.NOT_SENT)) & ~claimed
+
+    @staticmethod
+    def _certificate_status_filter(certificate_status):
+        downloaded = Q(certificate__downloaded_at__isnull=False)
+        sent = Q(certificate__notified_at__isnull=False) & ~downloaded
+        generated = (
+            Q(certificate__file__isnull=False) & ~Q(certificate__file="") & Q(certificate__notified_at__isnull=True, certificate__downloaded_at__isnull=True)
+        )
+        if certificate_status == CertificateStatus.DOWNLOADED:
+            return downloaded
+        if certificate_status == CertificateStatus.SENT:
+            return sent
+        if certificate_status == CertificateStatus.GENERATED:
+            return generated
+        return ~downloaded & ~sent & ~generated
+
+    def _get_voucher_settings(self):
+        try:
+            return self.request.event.volunteer_voucher_settings
+        except VolunteerVoucherSettings.DoesNotExist:
+            return None
+
+    @staticmethod
+    def _vouchers_enabled(voucher_settings):
+        return bool(voucher_settings and voucher_settings.enabled and voucher_settings.voucher_tag)
+
+
+class PeopleListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, PeopleQuerysetMixin, PaginationMixin, ListView):
+    """Applicants and team members in one list, like Speakers: the status filter narrows it down."""
+
+    permission = None
+    template_name = "teamshifts/people.html"
+    context_object_name = "people"
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         event = self.request.event
+        request = self.request
+        sort = request.GET.get("sort", "")
+        sort_field = sort[1:] if sort.startswith("-") else sort
+        ctx["current_ordering"] = sort if sort_field in self.sortable_fields else self.default_sort_field
+        ctx["current_status"] = self.status_filter
+        ctx["search"] = request.GET.get("q", "").strip()
+        ctx["columns"] = self.field_columns
+        ctx["status_choices"] = ApplicationStatus.choices
+        ctx["hours_filter_choices"] = self.HOURS_FILTER_CHOICES
+        ctx["voucher_status_choices"] = VoucherStatus.choices
+        ctx["certificate_status_choices"] = CertificateStatus.choices
+        # Pending and rejected people have no shifts, vouchers or certificates, so those columns would only be empty.
+        ctx["show_member_columns"] = self.status_filter not in (ApplicationStatus.PENDING, ApplicationStatus.REJECTED)
+        ctx["can_view_email"] = self._can_view_email
+        ctx["can_manage_applicants"] = has_teamshifts_permission(request.user, request.organizer, event, "can_teamshifts_manage_applicants", request=request)
+        ctx["list_query"] = urlencode({key: request.GET[key] for key in PEOPLE_LIST_PARAMS if request.GET.get(key)})
+        ctx["list_url"] = people_list_url(request, keep_filters=True)
+
+        people = list(ctx["people"])
         with scope(event=event):
-            status_filter = self.request.GET.get("status")
-            search = self.request.GET.get("q", "").strip()
-            columns = self.field_columns
+            ctx["roles"] = list(TeamRole.objects.filter(event=event))
+            counts = dict(TeamMemberApplication.objects.filter(event=event).values_list("status").annotate(count=Count("pk")).values_list("status", "count"))
+            ctx["status_filter_options"] = [("", _("All"), sum(counts.values()))] + [
+                (value, label, counts.get(value, 0)) for value, label in ApplicationStatus.choices
+            ]
 
-            applications = list(ctx["applications"])
-            for app in applications:
-                app_dynamic_values = []
-                answers_dict = {str(a.question_id): render_answer_for_review(a.question, a.answer) for a in app.answers.all()}
-
-                for col in columns:
-                    key = col["key"]
-                    if key == "full_name":
-                        app_dynamic_values.append(app.user.fullname)
-                    elif key == "email":
-                        app_dynamic_values.append(app.user.email)
-                    elif key == "phone":
-                        app_dynamic_values.append(app.phone)
-                    elif key == "availability":
-                        app_dynamic_values.append(app.availability_notes)
+            for person in people:
+                answers = {str(a.question_id): render_answer_for_review(a.question, a.answer) for a in person.answers.all()}
+                values = []
+                for col in self.field_columns:
+                    if col["key"] == "phone":
+                        values.append(person.phone)
+                    elif col["key"] == "availability":
+                        values.append(person.availability_notes)
                     else:
-                        app_dynamic_values.append(answers_dict.get(key, ""))
-                app.dynamic_values = app_dynamic_values
+                        values.append(answers.get(col["key"], ""))
+                person.dynamic_values = values
 
-            ctx["columns"] = columns
-            ctx["status_choices"] = ApplicationStatus.choices
-            ctx["current_status"] = status_filter
-            ctx["can_manage_applicants"] = has_teamshifts_permission(
-                self.request.user, self.request.organizer, event, "can_teamshifts_manage_applicants", request=self.request
-            )
-            ctx["search"] = search
-            sort = self.request.GET.get("sort", "")
-            sort_field = sort[1:] if sort.startswith("-") else sort
-            ctx["current_ordering"] = sort if sort_field in self.sortable_fields else self.default_sort_field
+            if ctx["can_manage_applicants"]:
+                upcoming_counts = dict(
+                    ShiftAssignment.objects.filter(
+                        upcoming_assignment_filter(),
+                        shift__event=event,
+                        team_member_id__in=[person.user_id for person in people if person.status == ApplicationStatus.ACCEPTED],
+                    )
+                    .values_list("team_member_id")
+                    .annotate(count=Count("pk"))
+                )
+                for person in people:
+                    person.upcoming_shifts = upcoming_counts.get(person.user_id, 0)
+
+                download_url = reverse("plugins:teamshifts:people_download", kwargs={"organizer": request.organizer.slug, "event": event.slug})
+                filters = {key: request.GET[key].strip() for key in PEOPLE_LIST_PARAMS if key != "page_size" and request.GET.get(key, "").strip()}
+                ctx["download_xlsx_url"] = f"{download_url}?{urlencode({**filters, '_format': EXPORT_FORMAT_XLSX})}"
+                ctx["download_csv_url"] = f"{download_url}?{urlencode({**filters, '_format': EXPORT_FORMAT_CSV})}"
+
+            voucher_settings = self._get_voucher_settings()
+            ctx["vouchers_enabled"] = self._vouchers_on
+            ctx["vouchers_not_configured"] = bool(voucher_settings and voucher_settings.enabled and not voucher_settings.voucher_tag)
+            ctx["voucher_batch_empty"] = False
+            if ctx["vouchers_enabled"]:
+                ctx["voucher_batch_empty"] = voucher_settings.batch_remaining_count() == 0
+                newly_claimed_ids = []
+                for person in people:
+                    va = getattr(person, "voucher_assignment", None)
+                    if va and va.status != VoucherStatus.CLAIMED and va.voucher.redeemed > 0:
+                        va.status = VoucherStatus.CLAIMED
+                        newly_claimed_ids.append(va.pk)
+                if newly_claimed_ids:
+                    MemberVoucher.objects.filter(pk__in=newly_claimed_ids).update(status=VoucherStatus.CLAIMED)
+
+        ctx["people"] = people
         return ctx
+
+
+class PeopleExportView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, PeopleQuerysetMixin, View):
+    permission = "can_teamshifts_manage_applicants"
+
+    def get(self, request, *args, **kwargs):
+        event = request.event
+        with scope(event=event):
+            exporter = PeopleExporter(event, list(self.get_queryset()))
+        form = ExporterForm(data={"_format": request.GET.get("_format", EXPORT_FORMAT_XLSX)})
+        form.fields = exporter.export_form_fields
+        if not form.is_valid():
+            return HttpResponseBadRequest("Unsupported export format.")
+        filename, content_type, payload = exporter.render(form.cleaned_data)
+        response = HttpResponse(payload, content_type=content_type)
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Cache-Control"] = "no-store"
+        return response
+
+
+class LegacyPeopleListRedirectView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, View):
+    """The former Applications and Members pages, kept so bookmarks and old links land on the People list."""
+
+    permission = None
+    status = ""
+
+    def get(self, request, *args, **kwargs):
+        params = request.GET.copy()
+        if self.status and not params.get("status"):
+            params["status"] = self.status
+        url = reverse("plugins:teamshifts:people", kwargs={"organizer": request.organizer.slug, "event": request.event.slug})
+        return redirect(f"{url}?{params.urlencode()}" if params else url)
 
 
 class ApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, View):
@@ -1169,7 +1375,7 @@ class ApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin
             if new_status != old_status and new_status not in application.allowed_next_statuses:
                 if old_status == ApplicationStatus.ACCEPTED or new_status == ApplicationStatus.REMOVED:
                     # Leaving the team must free the member's upcoming shifts, which only that flow does.
-                    return HttpResponseBadRequest("Use Remove from team on the Members page")
+                    return HttpResponseBadRequest("Use Remove from team on the People page")
                 return HttpResponseBadRequest("This person was added by an organizer and did not apply")
             if new_status != old_status:
                 application.status = new_status
@@ -1187,7 +1393,7 @@ class ApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin
             if next_url and url_has_allowed_host_and_scheme(url=next_url, allowed_hosts={request.get_host()}):
                 return redirect(next_url)
 
-        return redirect(reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug}))
+        return redirect(people_list_url(request))
 
 
 class BulkApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, View):
@@ -1203,7 +1409,7 @@ class BulkApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredM
             app_ids = request.POST.getlist("application_ids")
             if not app_ids:
                 messages.warning(request, _("No applications selected."))
-                return redirect(reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug}))
+                return redirect(people_list_url(request, keep_filters=True))
 
             new_status = ApplicationStatus.ACCEPTED if action == "accept" else ApplicationStatus.REJECTED
 
@@ -1224,7 +1430,7 @@ class BulkApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredM
                     self._warn_about_skipped(request, skipped)
                 else:
                     messages.warning(request, _("The selected applications already have this status."))
-                return redirect(reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug}))
+                return redirect(people_list_url(request, keep_filters=True))
 
             TeamMemberApplication.objects.filter(
                 event=event,
@@ -1244,7 +1450,7 @@ class BulkApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredM
                     transaction.on_commit(lambda app=app: queue_lifecycle_email(app, EmailTemplateRoles.APPLICATION_REJECTED))
             self._warn_about_skipped(request, skipped)
 
-        return redirect(reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug}))
+        return redirect(people_list_url(request, keep_filters=True))
 
     @staticmethod
     def _warn_about_skipped(request, skipped):
@@ -1254,8 +1460,8 @@ class BulkApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredM
             messages.warning(
                 request,
                 ngettext(
-                    "%(count)d team member was skipped. Use Remove from team on the Members page to take them off the team.",
-                    "%(count)d team members were skipped. Use Remove from team on the Members page to take them off the team.",
+                    "%(count)d team member was skipped. Use Remove from team to take them off the team.",
+                    "%(count)d team members were skipped. Use Remove from team to take them off the team.",
                     members,
                 )
                 % {"count": members},
@@ -2715,268 +2921,6 @@ class ShiftDeleteView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, Dele
         return super().delete(request, *args, **kwargs)
 
 
-MAX_DB_INTEGER = 2147483647
-
-
-class MembersQuerysetMixin(Sortable):
-    HOURS_FILTER_CHOICES = (("none", _("No hours scheduled")), ("some", _("Has hours scheduled")))
-
-    default_sort_field = "name_sort"
-    secondary_sort = {
-        # An unknown sort key falls back to the default name order instead of creation order.
-        "": ["name_sort", "user__email", "pk"],
-        "name_sort": ["user__email", "pk"],
-        "user__email": ["name_sort", "pk"],
-        "role_sort": ["name_sort", "user__email", "pk"],
-        "shifts_assigned": ["name_sort", "user__email", "pk"],
-        "shifts_checked_in": ["shifts_assigned", "name_sort", "user__email", "pk"],
-        "hours_sort": ["name_sort", "user__email", "pk"],
-        "voucher_sort": ["name_sort", "user__email", "pk"],
-        "certificate_sort": ["name_sort", "user__email", "pk"],
-        "arrived": ["name_sort", "user__email", "pk"],
-    }
-
-    @cached_property
-    def _can_view_email(self):
-        return can_view_email_addresses(self.request.user, self.request.organizer, self.request.event, request=self.request)
-
-    @cached_property
-    def _vouchers_on(self):
-        return self._vouchers_enabled(self._get_voucher_settings())
-
-    @property
-    def sortable_fields(self):
-        # Email and voucher columns are only shown to some users, so they are only sortable for them.
-        fields = ["name_sort", "role_sort", "shifts_assigned", "shifts_checked_in", "hours_sort", "certificate_sort", "arrived"]
-        if self._can_view_email:
-            fields.append("user__email")
-        if self._vouchers_on:
-            fields.append("voucher_sort")
-        return fields
-
-    def get_queryset(self):
-        event = self.request.event
-        with scope(event=event):
-            qs = TeamMemberApplication.objects.filter(event=event, status=ApplicationStatus.ACCEPTED).select_related("user", "certificate")
-
-            search = self.request.GET.get("q", "").strip()
-            if search:
-                can_view_email = can_view_email_addresses(self.request.user, self.request.organizer, event, request=self.request)
-                if can_view_email:
-                    qs = qs.filter(Q(user__email__icontains=search) | Q(user__fullname__icontains=search))
-                else:
-                    qs = qs.filter(Q(user__fullname__icontains=search))
-
-            role_id = self._parse_role_id(self.request.GET.get("role", ""))
-            if role_id is not None:
-                qs = qs.filter(user_id__in=ShiftAssignment.objects.filter(shift__event=event, role_id=role_id).values("team_member_id"))
-
-            # The voucher filter is only shown while vouchers are enabled, so only apply it then.
-            voucher_status = self.request.GET.get("voucher", "")
-            if voucher_status in VoucherStatus.values and self._vouchers_enabled(self._get_voucher_settings()):
-                qs = qs.filter(self._voucher_status_filter(voucher_status))
-
-            certificate_status = self.request.GET.get("certificate", "")
-            if certificate_status in CertificateStatus.values:
-                qs = qs.filter(self._certificate_status_filter(certificate_status))
-
-            qs = qs.annotate(
-                shifts_assigned=Count("user__shift_assignments", filter=Q(user__shift_assignments__shift__event=event)),
-                shifts_checked_in=Count(
-                    "user__shift_assignments",
-                    filter=Q(user__shift_assignments__shift__event=event, user__shift_assignments__started_at__isnull=False),
-                ),
-                shifts_completed=Count(
-                    "user__shift_assignments",
-                    filter=Q(user__shift_assignments__shift__event=event, user__shift_assignments__ended_at__isnull=False),
-                ),
-                hours_scheduled=Sum(
-                    ExpressionWrapper(
-                        F("user__shift_assignments__shift__end_time") - F("user__shift_assignments__shift__start_time"),
-                        output_field=DurationField(),
-                    ),
-                    filter=Q(user__shift_assignments__shift__event=event),
-                ),
-            ).prefetch_related(
-                Prefetch(
-                    "user__shift_assignments",
-                    queryset=ShiftAssignment.objects.filter(shift__event=event).select_related("role"),
-                    to_attr="event_assignments",
-                ),
-                Prefetch(
-                    "voucher_assignment",
-                    queryset=MemberVoucher.objects.select_related("voucher"),
-                ),
-            )
-
-            # hours_scheduled is an aggregate, so this has to come after the annotation.
-            hours = self.request.GET.get("hours", "")
-            if hours == "some":
-                qs = qs.filter(hours_scheduled__gt=timedelta(0))
-            elif hours == "none":
-                qs = qs.filter(Q(hours_scheduled__isnull=True) | Q(hours_scheduled=timedelta(0)))
-
-            qs = qs.annotate(
-                # The table shows the email when there is no full name, so sort by what is shown.
-                name_sort=Lower(Coalesce(NullIf("user__fullname", Value("")), "user__email", output_field=CharField())),
-                # Nulls would sort first when descending, so members without roles or hours count as empty.
-                role_sort=Coalesce(Min(Lower("user__shift_assignments__role__name"), filter=Q(user__shift_assignments__shift__event=event)), Value("")),
-                hours_sort=Coalesce(F("hours_scheduled"), Value(timedelta(0)), output_field=DurationField()),
-                # Same order as the certificate status badge: not generated, generated, sent, downloaded.
-                certificate_sort=Case(
-                    When(self._certificate_status_filter(CertificateStatus.DOWNLOADED), then=Value(3)),
-                    When(self._certificate_status_filter(CertificateStatus.SENT), then=Value(2)),
-                    When(self._certificate_status_filter(CertificateStatus.GENERATED), then=Value(1)),
-                    default=Value(0),
-                    output_field=IntegerField(),
-                ),
-                voucher_sort=Case(
-                    When(self._voucher_status_filter(VoucherStatus.CLAIMED), then=Value(2)),
-                    When(voucher_assignment__status=VoucherStatus.SENT, then=Value(1)),
-                    default=Value(0),
-                    output_field=IntegerField(),
-                ),
-            )
-            qs = self.sort_queryset(qs)
-
-        return qs
-
-    @staticmethod
-    def _parse_role_id(raw):
-        raw = raw.strip()
-        # The length check keeps int() away from strings past Python's digit limit, which raise.
-        if not (raw.isascii() and raw.isdigit()) or len(raw) > len(str(MAX_DB_INTEGER)):
-            return None
-        value = int(raw)
-        return value if value <= MAX_DB_INTEGER else None
-
-    @staticmethod
-    def _voucher_status_filter(voucher_status):
-        # A redeemed voucher counts as claimed even before its status has been synced.
-        claimed = Q(voucher_assignment__status=VoucherStatus.CLAIMED) | Q(voucher_assignment__voucher__redeemed__gt=0)
-        if voucher_status == VoucherStatus.CLAIMED:
-            return claimed
-        if voucher_status == VoucherStatus.SENT:
-            return Q(voucher_assignment__status=VoucherStatus.SENT) & ~claimed
-        return (Q(voucher_assignment__isnull=True) | Q(voucher_assignment__status=VoucherStatus.NOT_SENT)) & ~claimed
-
-    @staticmethod
-    def _certificate_status_filter(certificate_status):
-        downloaded = Q(certificate__downloaded_at__isnull=False)
-        sent = Q(certificate__notified_at__isnull=False) & ~downloaded
-        generated = (
-            Q(certificate__file__isnull=False) & ~Q(certificate__file="") & Q(certificate__notified_at__isnull=True, certificate__downloaded_at__isnull=True)
-        )
-        if certificate_status == CertificateStatus.DOWNLOADED:
-            return downloaded
-        if certificate_status == CertificateStatus.SENT:
-            return sent
-        if certificate_status == CertificateStatus.GENERATED:
-            return generated
-        return ~downloaded & ~sent & ~generated
-
-    def _get_voucher_settings(self):
-        try:
-            return self.request.event.volunteer_voucher_settings
-        except VolunteerVoucherSettings.DoesNotExist:
-            return None
-
-    @staticmethod
-    def _vouchers_enabled(voucher_settings):
-        return bool(voucher_settings and voucher_settings.enabled and voucher_settings.voucher_tag)
-
-
-class MembersListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, MembersQuerysetMixin, PaginationMixin, ListView):
-    permission = None
-    template_name = "teamshifts/members.html"
-    context_object_name = "members"
-
-    def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        event = self.request.event
-        sort = self.request.GET.get("sort", "")
-        sort_field = sort[1:] if sort.startswith("-") else sort
-        ctx["current_ordering"] = sort if sort_field in self.sortable_fields else self.default_sort_field
-        ctx["hours_filter_choices"] = self.HOURS_FILTER_CHOICES
-        with scope(event=event):
-            ctx["roles"] = list(TeamRole.objects.filter(event=event))
-        ctx["voucher_status_choices"] = VoucherStatus.choices
-        ctx["certificate_status_choices"] = CertificateStatus.choices
-
-        ctx["can_view_email"] = can_view_email_addresses(self.request.user, self.request.organizer, self.request.event, request=self.request)
-        ctx["can_add_member"] = has_teamshifts_permission(
-            self.request.user,
-            self.request.organizer,
-            self.request.event,
-            "can_teamshifts_manage_applicants",
-            request=self.request,
-        )
-        ctx["can_download_members"] = ctx["can_add_member"]
-        ctx["can_remove_members"] = ctx["can_add_member"]
-        if ctx["can_remove_members"]:
-            members_on_page = list(ctx.get("members", []))
-            with scope(event=event):
-                upcoming_counts = dict(
-                    ShiftAssignment.objects.filter(
-                        upcoming_assignment_filter(),
-                        shift__event=event,
-                        team_member_id__in=[member.user_id for member in members_on_page],
-                    )
-                    .values_list("team_member_id")
-                    .annotate(count=Count("pk"))
-                )
-            for member in members_on_page:
-                member.upcoming_shifts = upcoming_counts.get(member.user_id, 0)
-        if ctx["can_download_members"]:
-            download_url = reverse(
-                "plugins:teamshifts:members_download",
-                kwargs={"organizer": self.request.organizer.slug, "event": self.request.event.slug},
-            )
-            filters = {
-                key: self.request.GET[key].strip() for key in ("q", "role", "voucher", "certificate", "hours", "sort") if self.request.GET.get(key, "").strip()
-            }
-            ctx["download_xlsx_url"] = f"{download_url}?{urlencode({**filters, '_format': EXPORT_FORMAT_XLSX})}"
-            ctx["download_csv_url"] = f"{download_url}?{urlencode({**filters, '_format': EXPORT_FORMAT_CSV})}"
-
-        voucher_settings = self._get_voucher_settings()
-        ctx["vouchers_enabled"] = self._vouchers_enabled(voucher_settings)
-        ctx["vouchers_not_configured"] = bool(voucher_settings and voucher_settings.enabled and not voucher_settings.voucher_tag)
-        if ctx["vouchers_enabled"]:
-            with scope(event=event):
-                ctx["voucher_batch_empty"] = voucher_settings.batch_remaining_count() == 0
-                members_list = list(ctx.get("members", []))
-                newly_claimed_ids = []
-                for member in members_list:
-                    va = getattr(member, "voucher_assignment", None)
-                    if va and va.status != VoucherStatus.CLAIMED and va.voucher.redeemed > 0:
-                        va.status = VoucherStatus.CLAIMED
-                        newly_claimed_ids.append(va.pk)
-                if newly_claimed_ids:
-                    MemberVoucher.objects.filter(pk__in=newly_claimed_ids).update(status=VoucherStatus.CLAIMED)
-        else:
-            ctx["voucher_batch_empty"] = False
-
-        return ctx
-
-
-class MembersExportView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, MembersQuerysetMixin, View):
-    permission = "can_teamshifts_manage_applicants"
-
-    def get(self, request, *args, **kwargs):
-        event = request.event
-        with scope(event=event):
-            exporter = MembersExporter(event, list(self.get_queryset()))
-        form = ExporterForm(data={"_format": request.GET.get("_format", EXPORT_FORMAT_XLSX)})
-        form.fields = exporter.export_form_fields
-        if not form.is_valid():
-            return HttpResponseBadRequest("Unsupported export format.")
-        filename, content_type, payload = exporter.render(form.cleaned_data)
-        response = HttpResponse(payload, content_type=content_type)
-        response["Content-Disposition"] = f'attachment; filename="{filename}"'
-        response["Cache-Control"] = "no-store"
-        return response
-
-
 class MemberCreateView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, FormView):
     permission = "can_teamshifts_manage_applicants"
     template_name = "teamshifts/member_add.html"
@@ -3003,11 +2947,7 @@ class MemberCreateView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, For
 
         transaction.on_commit(lambda app=application: queue_lifecycle_email(app, EmailTemplateRoles.MEMBER_ADDED_BY_ORGANIZER))
         messages.success(self.request, _("Team member added."))
-        return redirect(
-            "plugins:teamshifts:members",
-            organizer=self.request.organizer.slug,
-            event=self.request.event.slug,
-        )
+        return redirect(people_list_url(self.request))
 
 
 class MemberArrivedToggleView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, View):
@@ -3028,8 +2968,8 @@ class BulkRemoveMembersView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin
 
     def post(self, request, *args, **kwargs):
         event = request.event
-        members_url = reverse("plugins:teamshifts:members", kwargs={"organizer": request.organizer.slug, "event": event.slug})
-        parsed_ids = (MembersQuerysetMixin._parse_role_id(raw) for raw in request.POST.getlist("member_ids"))
+        members_url = people_list_url(request, keep_filters=True)
+        parsed_ids = (PeopleQuerysetMixin._parse_role_id(raw) for raw in request.POST.getlist("member_ids"))
         member_ids = [pk for pk in parsed_ids if pk is not None]
         if not member_ids:
             messages.warning(request, _("No members selected."))
@@ -4602,7 +4542,7 @@ class BulkSendCertificatesView(PluginActiveMixin, TeamShiftsPermissionRequiredMi
     task = send_selected_certificates_task
 
     def get_success_url(self, value):
-        return reverse("plugins:teamshifts:members", kwargs={"organizer": self.request.organizer.slug, "event": self.request.event.slug})
+        return people_list_url(self.request)
 
     def get_error_url(self):
         return self.get_success_url(None)
@@ -4662,11 +4602,7 @@ class VoucherSettingsView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
         return obj
 
     def _send_vouchers_url(self):
-        url = reverse(
-            "plugins:teamshifts:members",
-            kwargs={"organizer": self.request.organizer.slug, "event": self.request.event.slug},
-        )
-        return f"{url}?{urlencode({'voucher': VoucherStatus.NOT_SENT})}"
+        return people_list_url(self.request, status=ApplicationStatus.ACCEPTED, voucher=VoucherStatus.NOT_SENT)
 
     def _send_vouchers_blocker(self, settings):
         """Return why vouchers cannot be sent yet with the saved settings, or None if they can."""
@@ -4729,14 +4665,9 @@ class VoucherSettingsView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, 
 
 class BulkSendVouchersView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, View):
     permission = "can_teamshifts_manage_applicants"
-    # Members list filters and sort that the form posts back so the organizer returns to the same view.
-    # The page is left out: sending a voucher can shrink a filtered list, and a page past the end is a 404.
-    LIST_PARAMS = ("q", "role", "voucher", "certificate", "hours", "sort", "page_size")
 
     def _members_redirect(self, request):
-        url = reverse("plugins:teamshifts:members", kwargs={"organizer": request.organizer.slug, "event": request.event.slug})
-        params = {key: request.GET[key] for key in self.LIST_PARAMS if request.GET.get(key)}
-        return redirect(f"{url}?{urlencode(params)}" if params else url)
+        return redirect(people_list_url(request, keep_filters=True))
 
     def post(self, request, *args, **kwargs):
         from .services.vouchers import allocate_and_send_vouchers

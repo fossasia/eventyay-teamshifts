@@ -1089,7 +1089,7 @@ class VoucherSettingsForm(forms.Form):
     enabled = forms.BooleanField(
         required=False,
         label=_("Enable volunteer vouchers"),
-        help_text=_("When enabled, organisers can send ticket vouchers to accepted team members from the Members page."),
+        help_text=_("When enabled, organisers can send ticket vouchers to accepted team members from the People page."),
     )
     voucher_tag = forms.ChoiceField(
         required=False,

@@ -4,7 +4,7 @@
 
 {% block custom_header %}
     {{ block.super }}
-    <script type="module" src="{% static 'teamshifts/applications.js' %}"></script>
+    <script type="module" src="{% static 'teamshifts/people.js' %}"></script>
 {% endblock %}
 
 {% block title %}{% trans "Application Details" %} :: {{ request.event.name }}{% endblock %}
@@ -15,15 +15,9 @@
 
 {% block teamshifts_content %}
     <div class="teamshifts-detail-header-container">
-        {% if application.status == 'accepted' %}
-            <a href="{% url 'plugins:teamshifts:members' organizer=request.organizer.slug event=request.event.slug %}" class="btn btn-default">
-                <span class="fa fa-arrow-left"></span> {% trans "Back to members list" %}
-            </a>
-        {% else %}
-            <a href="{% url 'plugins:teamshifts:applications' organizer=request.organizer.slug event=request.event.slug %}" class="btn btn-default">
-                <span class="fa fa-arrow-left"></span> {% trans "Back to applications list" %}
-            </a>
-        {% endif %}
+        <a href="{% url 'plugins:teamshifts:people' organizer=request.organizer.slug event=request.event.slug %}" class="btn btn-default">
+            <span class="fa fa-arrow-left"></span> {% trans "Back to people list" %}
+        </a>
         <div class="teamshifts-detail-title-container">
             <h2 class="teamshifts-detail-title">
                 {% trans "Application:" %} {{ application.user.get_full_name }}

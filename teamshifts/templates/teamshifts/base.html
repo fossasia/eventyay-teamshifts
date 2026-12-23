@@ -78,29 +78,11 @@
     </li>
 
     <li>
-        <a href="{% url 'plugins:teamshifts:applications' organizer=request.organizer.slug event=request.event.slug %}"
-           class="has-children {% if url_name == 'applications' or url_name == 'members' or url_name == 'application_detail' %}active{% endif %}">
+        <a href="{% url 'plugins:teamshifts:people' organizer=request.organizer.slug event=request.event.slug %}"
+           {% if url_name == 'people' or url_name == 'application_detail' or url_name == 'member_add' %}class="active"{% endif %}>
             <span class="fa fa-fw fa-user"></span>
             <span class="sidebar-text">{% trans "People" %}</span>
         </a>
-        <a class="arrow" href="#">
-            <span class="fa arrow"></span>
-        </a>
-        <ul class="nav nav-second-level {% if url_name == 'applications' or url_name == 'members' or url_name == 'application_detail' %}in{% endif %}"
-            id="collapse-people">
-            <li>
-                <a href="{% url 'plugins:teamshifts:applications' organizer=request.organizer.slug event=request.event.slug %}"
-                   {% if url_name == 'applications' or url_name == 'application_detail' and application.status != 'accepted' %}class="active"{% endif %}>
-                    <span class="sidebar-text">{% trans "Applications" %}</span>
-                </a>
-            </li>
-            <li>
-                <a href="{% url 'plugins:teamshifts:members' organizer=request.organizer.slug event=request.event.slug %}"
-                   {% if url_name == 'members' or url_name == 'application_detail' and application.status == 'accepted' %}class="active"{% endif %}>
-                    <span class="sidebar-text">{% trans "Members" %}</span>
-                </a>
-            </li>
-        </ul>
     </li>
 
     <li>

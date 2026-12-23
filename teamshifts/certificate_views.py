@@ -41,7 +41,7 @@ from .services.certificates import (
     send_generated_certificates_task,
     zip_generated_certificates,
 )
-from .views import PluginActiveMixin
+from .views import PluginActiveMixin, people_list_url
 
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg"}
 
@@ -114,7 +114,7 @@ class CertificateSettingsView(PluginActiveMixin, TeamShiftsPermissionRequiredMix
         generate_count = len(qualifying)
         send_count = sum(1 for row in qualifying if row["generated"] and not row["sent"])
         ungenerated_count = sum(1 for row in qualifying if not row["generated"])
-        members_url = reverse("plugins:teamshifts:members", kwargs={"organizer": request.organizer.slug, "event": event.slug})
+        members_url = people_list_url(request, status=ApplicationStatus.ACCEPTED)
         return {
             "form": form,
             "settings": settings,

@@ -458,7 +458,7 @@ def test_settings_page_before_event_end(orga_client, event, application, trigger
 
     assert all(button.has_attr("disabled") for button in (generate, send, download))
     assert generation_hint.startswith(hint)
-    assert soup.find("a", href=_url(event, "members")) is not None
+    assert soup.find("a", href=_url(event, "people") + "?status=accepted") is not None
     assert soup.find("form", id="certificates-generate-form").has_attr("data-asynctask")
 
 
@@ -470,7 +470,7 @@ def test_members_certificate_column_and_filter(orga_client, event):
     issue_certificate(_member(event, "downloaded"))
     MemberCertificate.objects.filter(application__user__fullname="downloaded").update(downloaded_at=now())
 
-    soup = BeautifulSoup(orga_client.get(_url(event, "members")).content, "html.parser")
+    soup = BeautifulSoup(orga_client.get(_url(event, "people"), {"status": "accepted"}).content, "html.parser")
     column = [th.get_text(strip=True) for th in soup.select("thead th")].index("Certificate")
     cells = {row.select("td")[1].get_text(strip=True): row.select("td")[column] for row in soup.select("tbody tr")}
 
@@ -487,8 +487,8 @@ def test_members_certificate_column_and_filter(orga_client, event):
         CertificateStatus.DOWNLOADED: {"downloaded"},
     }
     for status, names in expected.items():
-        response = orga_client.get(_url(event, "members"), {"certificate": status})
-        assert {member.user.fullname for member in response.context["members"]} == names
+        response = orga_client.get(_url(event, "people"), {"certificate": status})
+        assert {member.user.fullname for member in response.context["people"]} == names
         assert f"certificate={status}" in response.context["download_csv_url"]
 
 

@@ -441,15 +441,48 @@ def test_migration_converts_fixed_text_fields_to_custom_text(event):
 
 
 @pytest.mark.django_db
-def test_migration_skips_unparseable_layouts(event):
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "not json",
+        json.dumps({"type": "textarea"}),
+        # Malformed objects must not stop the migration for every other event.
+        json.dumps([{"type": "textarea", "content": ["certificate_title"], "text": ["presents this"]}, "not an object"]),
+    ],
+)
+def test_migration_leaves_malformed_layouts_unchanged(event, layout):
     from django.apps import apps
 
+    migration = _fixed_text_migration()
     with scopes_disabled():
-        settings = CertificateSettings.objects.create(event=event, layout="not json")
+        settings = CertificateSettings.objects.create(event=event, layout=layout)
 
-    _fixed_text_migration().fixed_text_to_custom_text(apps, None)
+    migration.fixed_text_to_custom_text(apps, None)
+    migration.custom_text_to_fixed_text(apps, None)
     settings.refresh_from_db()
-    assert settings.layout == "not json"
+    assert settings.layout == layout
+
+
+@pytest.mark.django_db
+def test_migration_keeps_a_layout_saved_while_it_runs(event, monkeypatch):
+    from types import SimpleNamespace
+
+    from django.apps import apps
+
+    migration = _fixed_text_migration()
+    with scopes_disabled():
+        settings = CertificateSettings.objects.create(event=event, layout=json.dumps([{"type": "textarea", "content": "certificate_intro"}]))
+    saved_meanwhile = json.dumps([{"type": "textarea", "content": "other", "text": "Saved by the organizer"}])
+
+    def loads_then_organizer_saves(value):
+        with scopes_disabled():
+            CertificateSettings.objects.filter(pk=settings.pk).update(layout=saved_meanwhile)
+        return json.loads(value)
+
+    monkeypatch.setattr(migration, "json", SimpleNamespace(loads=loads_then_organizer_saves, dumps=json.dumps, JSONDecodeError=json.JSONDecodeError))
+    migration.fixed_text_to_custom_text(apps, None)
+    settings.refresh_from_db()
+    assert settings.layout == saved_meanwhile
 
 
 @pytest.mark.django_db

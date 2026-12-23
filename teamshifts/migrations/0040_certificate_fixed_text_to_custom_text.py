@@ -19,7 +19,7 @@ CUSTOM_TEXT_TO_FIELD = {text: field for field, text in FIXED_TEXT_FIELDS.items()
 
 def _to_custom_text(obj):
     content = obj.get("content")
-    if obj.get("type") != "textarea" or content not in FIXED_TEXT_FIELDS:
+    if obj.get("type") != "textarea" or not isinstance(content, str) or content not in FIXED_TEXT_FIELDS:
         return obj
     converted = {**obj, "content": "other", "text": FIXED_TEXT_FIELDS[content]}
     if content == "certificate_title" and not obj.get("color"):
@@ -29,9 +29,10 @@ def _to_custom_text(obj):
 
 
 def _to_field(obj):
-    if obj.get("type") != "textarea" or obj.get("content") != "other" or obj.get("text") not in CUSTOM_TEXT_TO_FIELD:
+    text = obj.get("text")
+    if obj.get("type") != "textarea" or obj.get("content") != "other" or not isinstance(text, str) or text not in CUSTOM_TEXT_TO_FIELD:
         return obj
-    return {**obj, "content": CUSTOM_TEXT_TO_FIELD[obj["text"]]}
+    return {**obj, "content": CUSTOM_TEXT_TO_FIELD[text]}
 
 
 def _convert_layouts(apps, convert):
@@ -46,8 +47,8 @@ def _convert_layouts(apps, convert):
                 continue
             converted = [convert(obj) if isinstance(obj, dict) else obj for obj in layout]
             if converted != layout:
-                settings.layout = json.dumps(converted)
-                settings.save(update_fields=["layout"])
+                # Write only if the layout is unchanged since it was read, so a save made meanwhile is never overwritten.
+                CertificateSettings.objects.filter(pk=settings.pk, layout=settings.layout).update(layout=json.dumps(converted))
 
 
 def fixed_text_to_custom_text(apps, schema_editor):

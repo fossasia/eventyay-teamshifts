@@ -1166,14 +1166,17 @@ class ApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin
             if new_status not in ApplicationStatus.values:
                 return HttpResponseBadRequest("Invalid status")
             old_status = application.status
-            if new_status == ApplicationStatus.REMOVED and old_status != ApplicationStatus.REMOVED:
-                return HttpResponseBadRequest("Use Remove from team on the Members page")
+            if new_status != old_status and new_status not in application.allowed_next_statuses:
+                if old_status == ApplicationStatus.ACCEPTED or new_status == ApplicationStatus.REMOVED:
+                    # Leaving the team must free the member's upcoming shifts, which only that flow does.
+                    return HttpResponseBadRequest("Use Remove from team on the Members page")
+                return HttpResponseBadRequest("This person was added by an organizer and did not apply")
             if new_status != old_status:
                 application.status = new_status
                 application.save(update_fields=["status", "updated_at"])
                 if new_status == ApplicationStatus.ACCEPTED:
                     messages.success(request, _("Application by %s accepted.") % application.user.email)
-                    transaction.on_commit(lambda app=application: queue_lifecycle_email(app, EmailTemplateRoles.APPLICATION_ACCEPTED))
+                    transaction.on_commit(lambda app=application: queue_lifecycle_email(app, app.acceptance_email_role))
                 elif new_status == ApplicationStatus.REJECTED:
                     messages.warning(request, _("Application by %s rejected.") % application.user.email)
                     transaction.on_commit(lambda app=application: queue_lifecycle_email(app, EmailTemplateRoles.APPLICATION_REJECTED))
@@ -1204,7 +1207,7 @@ class BulkApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredM
 
             new_status = ApplicationStatus.ACCEPTED if action == "accept" else ApplicationStatus.REJECTED
 
-            apps = list(
+            selected = list(
                 TeamMemberApplication.objects.select_for_update(of=("self",))
                 .filter(
                     event=event,
@@ -1213,9 +1216,14 @@ class BulkApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredM
                 .exclude(status=new_status)
                 .select_related("user")
             )
+            apps = [app for app in selected if new_status in app.allowed_next_statuses]
+            skipped = [app for app in selected if new_status not in app.allowed_next_statuses]
 
             if not apps:
-                messages.warning(request, _("The selected applications already have this status."))
+                if skipped:
+                    self._warn_about_skipped(request, skipped)
+                else:
+                    messages.warning(request, _("The selected applications already have this status."))
                 return redirect(reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug}))
 
             TeamMemberApplication.objects.filter(
@@ -1229,13 +1237,39 @@ class BulkApplicationStatusView(PluginActiveMixin, TeamShiftsPermissionRequiredM
             if action == "accept":
                 messages.success(request, _("%(count)d applications accepted and emails queued.") % {"count": len(apps)})
                 for app in apps:
-                    transaction.on_commit(lambda app=app: queue_lifecycle_email(app, EmailTemplateRoles.APPLICATION_ACCEPTED))
+                    transaction.on_commit(lambda app=app: queue_lifecycle_email(app, app.acceptance_email_role))
             else:
                 messages.warning(request, _("%(count)d applications rejected and emails queued.") % {"count": len(apps)})
                 for app in apps:
                     transaction.on_commit(lambda app=app: queue_lifecycle_email(app, EmailTemplateRoles.APPLICATION_REJECTED))
+            self._warn_about_skipped(request, skipped)
 
         return redirect(reverse("plugins:teamshifts:applications", kwargs={"organizer": event.organizer.slug, "event": event.slug}))
+
+    @staticmethod
+    def _warn_about_skipped(request, skipped):
+        members = sum(1 for app in skipped if app.status == ApplicationStatus.ACCEPTED)
+        added_by_organizer = len(skipped) - members
+        if members:
+            messages.warning(
+                request,
+                ngettext(
+                    "%(count)d team member was skipped. Use Remove from team on the Members page to take them off the team.",
+                    "%(count)d team members were skipped. Use Remove from team on the Members page to take them off the team.",
+                    members,
+                )
+                % {"count": members},
+            )
+        if added_by_organizer:
+            messages.warning(
+                request,
+                ngettext(
+                    "%(count)d person added by an organizer was skipped, as they did not apply.",
+                    "%(count)d people added by an organizer were skipped, as they did not apply.",
+                    added_by_organizer,
+                )
+                % {"count": added_by_organizer},
+            )
 
 
 class ApplicationDetailView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin, TemplateView):

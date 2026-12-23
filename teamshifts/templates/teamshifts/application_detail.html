@@ -30,13 +30,13 @@
             </h2>
             {% if application.added_by_organizer and application.status != 'removed' %}
             <span class="label label-info">{% trans "Added by organizer" %}</span>
-            {% elif can_manage_applicants %}
+            {% elif can_manage_applicants and application.allowed_next_statuses %}
             <form action="{% url 'plugins:teamshifts:application_status' organizer=request.organizer.slug event=request.event.slug pk=application.pk %}?next={{ request.path|urlencode }}"
                   method="post" class="teamshifts-inline-form" id="detail-status-form">
                 {% csrf_token %}
                 <select name="status" aria-label="{% trans 'Change application status' %}" class="form-control teamshifts-status-dropdown {% if application.status == 'pending' %}label-warning{% elif application.status == 'accepted' %}label-success{% elif application.status == 'removed' %}label-default{% else %}label-danger{% endif %}" data-current-status="{{ application.status }}" data-email-statuses="accepted,rejected">
                     {% for value, label in status_choices %}
-                        {% if value != 'removed' or application.status == 'removed' %}
+                        {% if value == application.status or value in application.allowed_next_statuses %}
                         <option value="{{ value }}" {% if value == application.status %}selected{% endif %}>{{ label }}</option>
                         {% endif %}
                     {% endfor %}

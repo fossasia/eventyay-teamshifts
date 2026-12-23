@@ -94,13 +94,13 @@
                                 <td>{{ val|default:"—" }}</td>
                             {% endfor %}
                             <td class="text-nowrap">
-                                {% if can_manage_applicants %}
+                                {% if can_manage_applicants and app.allowed_next_statuses %}
                                 <form action="{% url 'plugins:teamshifts:application_status' organizer=request.organizer.slug event=request.event.slug pk=app.pk %}"
                                       method="post" id="status-form-{{ app.pk }}" class="teamshifts-inline-form">
                                     {% csrf_token %}
                                     <select name="status" aria-label="{% trans 'Change application status' %}" class="form-control teamshifts-status-dropdown {% if app.status == 'pending' %}label-warning{% elif app.status == 'accepted' %}label-success{% elif app.status == 'removed' %}label-default{% else %}label-danger{% endif %}" data-current-status="{{ app.status }}" data-email-statuses="accepted,rejected">
                                         {% for value, label in status_choices %}
-                                            {% if value != 'removed' or app.status == 'removed' %}
+                                            {% if value == app.status or value in app.allowed_next_statuses %}
                                             <option value="{{ value }}" {% if value == app.status %}selected{% endif %}>{{ label }}</option>
                                             {% endif %}
                                         {% endfor %}

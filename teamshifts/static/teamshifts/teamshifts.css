@@ -766,29 +766,29 @@ label .optional {
 }
 
 /* The gap the dragged row leaves in the list. */
-[data-teamshifts-sort-url] > tr.teamshifts-sort-placeholder > td,
-[data-teamshifts-sort-url] > tr.teamshifts-sort-placeholder > th {
+[data-dnd-url] > tr.reorder-placeholder > td,
+[data-dnd-url] > tr.reorder-placeholder > th {
     background-color: #fafafa;
 }
 
-[data-teamshifts-sort-url] > tr.teamshifts-sort-placeholder > * > * {
+[data-dnd-url] > tr.reorder-placeholder > * > * {
     visibility: hidden;
 }
 
 /* The floating copy of the row that follows the pointer. */
-[data-teamshifts-sort-url] > tr.teamshifts-sort-helper {
+[data-dnd-url] > tr.sortable-drag {
     background-color: #ffffff;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
     opacity: 1 !important;
 }
 
-[data-teamshifts-sort-url] > tr.teamshifts-sort-helper > td,
-[data-teamshifts-sort-url] > tr.teamshifts-sort-helper > th {
+[data-dnd-url] > tr.sortable-drag > td,
+[data-dnd-url] > tr.sortable-drag > th {
     background-color: #ffffff;
     border-top: 0;
 }
 
-[data-teamshifts-sort-url] > tr.teamshifts-sort-helper > * > * {
+[data-dnd-url] > tr.sortable-drag > * > * {
     visibility: visible;
 }
 

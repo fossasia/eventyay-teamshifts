@@ -1,8 +1,10 @@
-export function setupAjaxSorting(onUpdate) {
+// `beforeReplace` receives the current list just before the updated one replaces it.
+export function setupAjaxSorting(onUpdate, beforeReplace = () => {}) {
     let latestRequest = 0;
 
     async function updateList(url, pushHistory = false, fallback = () => window.location.reload()) {
         const requestId = ++latestRequest;
+        const fetchStartedAt = performance.now();
         const currentList = document.querySelector("[data-teamshifts-list]");
 
         if (currentList) {
@@ -46,6 +48,15 @@ export function setupAjaxSorting(onUpdate) {
                     ? new URL(activeElement.href).searchParams.get("sort")
                     : null;
 
+            // Skip replacing if a drag reorder was saved after this fetch started.
+            const getLastSavedAt = window.EventyayDragAndDrop?.getLastSavedAt;
+            if (typeof getLastSavedAt === "function") {
+                const stale = Array.from(currentList.querySelectorAll("[data-dnd-url]")).some(
+                    (list) => fetchStartedAt < getLastSavedAt(list.dataset.dndUrl),
+                );
+                if (stale) return;
+            }
+            beforeReplace(currentList);
             currentList.replaceWith(updatedList);
 
             if (restoreFocus) {

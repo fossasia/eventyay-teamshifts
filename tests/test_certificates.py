@@ -464,7 +464,7 @@ def test_migration_leaves_malformed_layouts_unchanged(event, layout):
 
 
 @pytest.mark.django_db
-def test_migration_keeps_a_layout_saved_while_it_runs(event, monkeypatch):
+def test_migration_converts_a_layout_saved_while_it_runs(event, monkeypatch):
     from types import SimpleNamespace
 
     from django.apps import apps
@@ -472,17 +472,65 @@ def test_migration_keeps_a_layout_saved_while_it_runs(event, monkeypatch):
     migration = _fixed_text_migration()
     with scopes_disabled():
         settings = CertificateSettings.objects.create(event=event, layout=json.dumps([{"type": "textarea", "content": "certificate_intro"}]))
-    saved_meanwhile = json.dumps([{"type": "textarea", "content": "other", "text": "Saved by the organizer"}])
+    saved_meanwhile = [{"type": "textarea", "content": "certificate_intro", "color": [1, 2, 3, 1]}]
+    saves = []
 
-    def loads_then_organizer_saves(value):
-        with scopes_disabled():
-            CertificateSettings.objects.filter(pk=settings.pk).update(layout=saved_meanwhile)
+    def loads_with_one_concurrent_save(value):
+        if not saves:
+            with scopes_disabled():
+                CertificateSettings.objects.filter(pk=settings.pk).update(layout=json.dumps(saved_meanwhile))
+            saves.append(value)
         return json.loads(value)
 
-    monkeypatch.setattr(migration, "json", SimpleNamespace(loads=loads_then_organizer_saves, dumps=json.dumps, JSONDecodeError=json.JSONDecodeError))
+    monkeypatch.setattr(migration, "json", SimpleNamespace(loads=loads_with_one_concurrent_save, dumps=json.dumps, JSONDecodeError=json.JSONDecodeError))
     migration.fixed_text_to_custom_text(apps, None)
     settings.refresh_from_db()
-    assert settings.layout == saved_meanwhile
+    assert json.loads(settings.layout) == [{"type": "textarea", "content": "other", "text": "presents this", "color": [1, 2, 3, 1]}]
+
+
+def _legacy_body_layout(title_color=None):
+    title = {"type": "textarea", "content": "certificate_title"}
+    if title_color:
+        title["color"] = title_color
+    return [
+        {"type": "imagearea", "content": "event_logo"},
+        {"type": "textarea", "content": "certificate_intro"},
+        title,
+        {"type": "textarea", "content": "member_name"},
+        {"type": "textarea", "content": "certificate_body"},
+        {"type": "textarea", "content": "issued_date"},
+    ]
+
+
+@pytest.mark.django_db
+def test_migration_leaves_the_legacy_body_layout_for_the_loader_to_replace(event):
+    from django.apps import apps
+
+    from teamshifts.pdf import default_layout
+
+    with scopes_disabled():
+        settings = CertificateSettings.objects.create(event=event, layout=json.dumps(_legacy_body_layout()))
+
+    _fixed_text_migration().fixed_text_to_custom_text(apps, None)
+    settings.refresh_from_db()
+    assert json.loads(settings.layout) == _legacy_body_layout()
+
+    with scope(event=event):
+        assert json.loads(get_certificate_settings(event).layout) == default_layout()
+
+
+@pytest.mark.django_db
+def test_migration_converts_a_recolored_legacy_body_layout(event):
+    from django.apps import apps
+
+    green = [0, 128, 0, 1]
+    with scopes_disabled():
+        settings = CertificateSettings.objects.create(event=event, layout=json.dumps(_legacy_body_layout(title_color=green)))
+
+    _fixed_text_migration().fixed_text_to_custom_text(apps, None)
+    settings.refresh_from_db()
+    contents = [obj.get("content") for obj in json.loads(settings.layout)]
+    assert contents == ["event_logo", "other", "other", "member_name", "certificate_body", "other"]
 
 
 @pytest.mark.django_db

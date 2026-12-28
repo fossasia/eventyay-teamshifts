@@ -11,7 +11,6 @@ from django.db.models import Q
 from django.utils.formats import date_format
 from django.utils.text import slugify
 from django.utils.timezone import now
-from django.utils.translation import gettext
 from django_scopes import scope, scopes_disabled
 from eventyay.base.email import get_email_context
 from eventyay.base.models import CachedFile, Event
@@ -81,18 +80,7 @@ def application_context(application: TeamMemberApplication) -> dict:
     event_color = getattr(event, "visible_primary_color", None)
     issued = now()
 
-    body_line2 = gettext("the %(event_name)s, held from %(date_from)s to %(date_to)s, in %(location)s.") % {
-        "event_name": event_name,
-        "date_from": date_from,
-        "date_to": date_to,
-        "location": location,
-    }
-
     return {
-        "certificate_title": gettext("Certificate of Appreciation"),
-        "certificate_intro": gettext("presents this"),
-        "certificate_body_line1": gettext("For your dedication and outstanding contributions at"),
-        "certificate_body_line2": body_line2,
         "member_name": member_name,
         "member_email": user.email or "",
         "event_name": event_name,
@@ -104,7 +92,7 @@ def application_context(application: TeamMemberApplication) -> dict:
         "completed_shift_count": str(sum(1 for a in assignments if a.ended_at)),
         "assigned_shift_count": str(len(assignments)),
         "roles": ", ".join(roles),
-        "issued_date": gettext("Date Issued: %(date)s") % {"date": date_format(issued, "DATE_FORMAT")},
+        "issued_date": date_format(issued, "DATE_FORMAT"),
         "_event_color": event_color,
     }
 

@@ -311,10 +311,15 @@
                                 {% for varname, var in variables.items %}
                                     <option data-sample="{{ var.editor_sample }}" value="{{ varname }}">{{ var.label }}</option>
                                 {% endfor %}
-                                <option value="other">{% trans "Other…" %}</option>
+                                <option value="other">{% trans "Custom text…" %}</option>
                             </select>
                             <textarea type="text" value="" class="input-block-level form-control"
                                     id="toolbox-content-other"></textarea>
+                            <p class="help-block">
+                                {% trans "You can use placeholders with curly braces. Use the field names from the placeholder reference on the certificates page, for example:" %}
+                                <code>{member_name}</code>,
+                                <code>{event_name}</code>
+                            </p>
                         </div>
                     </div>
                 </div>

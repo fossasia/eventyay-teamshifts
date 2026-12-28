@@ -22,6 +22,10 @@ def generate_calendar_token():
     return secrets.token_urlsafe(32)
 
 
+def get_my_shifts_absolute_url():
+    return urljoin(settings.SITE_URL, reverse("plugins:teamshifts:my_shifts_global"))
+
+
 CFM_BUILTIN_FIELD_KEYS = ("full_name", "email", "phone", "availability")
 
 CFM_LOCKED_FIELDS = frozenset({"email"})
@@ -493,25 +497,37 @@ class ShiftAssignment(models.Model):
     def __str__(self):
         return f"{self.team_member.email} → {self.shift}"
 
+    @property
+    def calendar_summary(self) -> str:
+        shift = self.shift
+        title = shift.name or (shift.location.name if shift.location_id else str(_("Shift")))
+        return f"{title} – {self.role.name}" if self.role_id else str(title)
+
+    @property
+    def calendar_location(self) -> str:
+        shift = self.shift
+        return str(shift.location.name if shift.location_id else shift.location_text or "")
+
+    @property
+    def calendar_description(self) -> str:
+        return f"{self.shift.event.name}\n{get_my_shifts_absolute_url()}"
+
     def build_ical(self, calendar, creation_time=None, netloc=None):
         shift = self.shift
         event = shift.event
         netloc = netloc or urlparse(settings.SITE_URL).netloc
-        my_shifts_url = urljoin(settings.SITE_URL, reverse("plugins:teamshifts:my_shifts_global"))
-        title = shift.name or (shift.location.name if shift.location_id else str(_("Shift")))
-        location = shift.location.name if shift.location_id else shift.location_text
 
         vevent = calendar.add("vevent")
-        vevent.add("summary").value = f"{title} – {self.role.name}" if self.role_id else title
+        vevent.add("summary").value = self.calendar_summary
         vevent.add("dtstamp").value = (creation_time or self.assigned_at).astimezone(ZoneInfo("UTC"))
-        if location:
-            vevent.add("location").value = str(location)
+        if self.calendar_location:
+            vevent.add("location").value = self.calendar_location
         vevent.add("uid").value = f"teamshifts-{event.slug}-{shift.pk}-{self.team_member_id}@{netloc}"
 
         vevent.add("dtstart").value = shift.start_time.astimezone(event.tz)
         vevent.add("dtend").value = shift.end_time.astimezone(event.tz)
-        vevent.add("description").value = f"{event.name}\n{my_shifts_url}"
-        vevent.add("url").value = my_shifts_url
+        vevent.add("description").value = self.calendar_description
+        vevent.add("url").value = get_my_shifts_absolute_url()
 
 
 class ShiftCalendarToken(models.Model):

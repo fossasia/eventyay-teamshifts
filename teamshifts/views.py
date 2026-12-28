@@ -4504,25 +4504,31 @@ def _my_shifts_shift_calendar_links(shift_id):
     }
 
 
-def _get_calendar_shift_id(request):
-    raw = request.GET.get("shift")
+def _get_calendar_id_param(request, name):
+    raw = request.GET.get(name)
     if raw is None:
         return None
     if not (raw.isascii() and raw.isdigit()):
         raise Http404
-    return int(raw)
+    try:
+        return int(raw)
+    except ValueError:
+        # Digit strings beyond Python's integer conversion limit are invalid IDs too.
+        raise Http404 from None
+
+
+def _get_calendar_shift_id(request):
+    return _get_calendar_id_param(request, "shift")
 
 
 def _get_calendar_event_id(request):
-    raw = request.GET.get("event")
-    if raw is None:
+    event_id = _get_calendar_id_param(request, "event")
+    if event_id is None:
         return None
-    if not (raw.isascii() and raw.isdigit()):
-        raise Http404
     with scopes_disabled():
-        if not Event.objects.filter(pk=raw, plugins__contains="teamshifts").exists():
+        if not Event.objects.filter(pk=event_id, plugins__contains="teamshifts").exists():
             raise Http404
-    return int(raw)
+    return event_id
 
 
 def _my_shifts_calendar_response(request, user, event_id, shift_id=None):

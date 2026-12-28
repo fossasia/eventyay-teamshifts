@@ -340,3 +340,11 @@ def test_certificates_panel_covers_events_on_later_pages(client, user, event, se
     assert response.status_code == 200
     assert all(assignment.shift.event_id == event.pk for assignment in response.context["assignments"])
     assert response.context["certificate_events"] == [second_event]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("param", ["shift", "event"])
+def test_calendar_oversized_id_is_404(client, user, assignment, param):
+    client.force_login(user)
+    response = client.get(reverse("plugins:teamshifts:my_shifts_calendar_download"), {param: "9" * 5000})
+    assert response.status_code == 404

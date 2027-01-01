@@ -75,7 +75,7 @@
     </div>
   {% else %}
     <div class='table-responsive'>
-      {% if current_ordering != "position" or request.GET.q or request.GET.search or request.GET.status or request.GET.filter %}
+      {% if not can_reorder %}
         <div class="alert alert-info">
           {% trans "Drag-and-drop reordering is unavailable while custom sorting or filtering is active." %}
           <a href="?{% url_replace request 'sort' '' 'q' '' 'search' '' 'status' '' 'filter' '' 'page' '1' %}" class="alert-link">
@@ -86,6 +86,7 @@
       <table class='table table-hover table-quotas'>
         <thead>
           <tr>
+            <th class='dragsort-handle-column'><span class='sr-only'>{% trans "Order" %}</span></th>
             {% trans "Name" as location_name_label %}
             <th aria-sort="{% if current_ordering == 'name' %}ascending{% elif current_ordering == '-name' %}descending{% else %}none{% endif %}">{% include "teamshifts/_sort_header.html" with label=location_name_label field="name" current_ordering=current_ordering %}</th>
             {% trans "Source" as source_label %}
@@ -94,9 +95,16 @@
             <th class='text-right'>{% trans "Actions" %}</th>
           </tr>
         </thead>
-        <tbody{% if current_ordering == "position" and not request.GET.q and not request.GET.search and not request.GET.status and not request.GET.filter %} data-dnd-url='{% url "plugins:teamshifts:location_reorder" organizer=request.organizer.slug event=request.event.slug %}'{% endif %}>
+        <tbody{% if can_reorder %} data-dnd-url='{% url "plugins:teamshifts:location_reorder" organizer=request.organizer.slug event=request.event.slug %}'{% endif %}>
           {% for location in locations %}
             <tr data-dnd-id='{{ location.pk }}'>
+              <td class='dragsort-handle-column'>
+                {% if can_reorder %}
+                  {% include 'common/includes/drag_handle.html' %}
+                {% else %}
+                  {% include 'common/includes/drag_handle.html' with disabled=True %}
+                {% endif %}
+              </td>
               <td>
                 <strong>
                   {% if location.is_from_talks and location.linked_room %}

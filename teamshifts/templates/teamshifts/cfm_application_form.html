@@ -23,6 +23,7 @@
                 <table class="table table-sm cfp-option-table">
                     <thead>
                         <tr>
+                            <th class="dragsort-handle-column"><span class="sr-only">{% trans "Order" %}</span></th>
                             <th>{% trans "Field" %}</th>
                             <th class="text-center">{% trans "Active" %}</th>
                             <th class="text-center">{% trans "Required" %}</th>
@@ -33,6 +34,7 @@
                         {% for row in unified_rows %}
                             {% if row.kind == 'builtin' %}
                                 <tr data-dnd-id="{{ row.key }}">
+                                    <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                                     <th>{{ row.label }}</th>
                                     {% if row.locked %}
                                         <td class="text-center">
@@ -76,6 +78,7 @@
                             {% else %}
                                 {% with q=row.question %}
                                     <tr data-dnd-id="{{ q.pk }}">
+                                        <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                                         <td>
                                             <a href="{% url 'plugins:teamshifts:question_edit' organizer=request.organizer.slug event=request.event.slug pk=q.pk %}">
                                                 <strong>{{ q.question }}</strong>

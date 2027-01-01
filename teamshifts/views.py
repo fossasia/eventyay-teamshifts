@@ -1952,6 +1952,8 @@ class ShiftLocationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin
                 request.event.rooms.filter(deleted=False, is_unscheduled=False).exclude(pk__in=already_linked_room_ids).order_by("position", "pk")
             )
 
+        can_reorder = ordering == self.default_sort_field and not any(request.GET.get(param) for param in ("q", "search", "status", "filter"))
+
         return render(
             request,
             self.template_name,
@@ -1959,6 +1961,7 @@ class ShiftLocationListView(PluginActiveMixin, TeamShiftsPermissionRequiredMixin
                 "locations": locations,
                 "importable_rooms": importable_rooms,
                 "current_ordering": ordering,
+                "can_reorder": can_reorder,
             },
         )
 
